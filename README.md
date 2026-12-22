@@ -127,15 +127,15 @@ Chronometria 容器 ──► /libraries/<项目库>   你的档案文件
 
 1. **一台支持 Docker Compose 的 NAS**。下文以绿联 NAS 为例，群晖、威联通等只要支持 Docker Compose 也可参照调整路径。
 2. **一个独立域名和 TLS 证书**，以及运行在 NAS 上的 Nginx（或其他反向代理）。时录服务端在容器内只监听 `127.0.0.1:18767`，对外必须通过 HTTPS 访问。
-3. **服务端镜像**：`ghcr.io/你的小写用户名/chronometria:latest`（也提供 `sha-<提交哈希>` 标签用于固定版本）。
+3. **服务端镜像**：`ghcr.io/psamathee/chronometria:latest`（也提供 `sha-<提交哈希>` 标签用于固定版本）。
 
 ### 1. 取得镜像
 
 建议镜像保持私有。到 GitHub 头像 → **Settings → Developer settings → Personal access tokens → Tokens (classic)**，新建一个设有有效期、且只勾选 `read:packages` 权限的令牌。然后在 NAS 的 SSH 终端登录镜像仓库（密码提示处粘贴令牌，**切勿把令牌写进 YAML**）：
 
 ```sh
-sudo docker login ghcr.io -u 你的GitHub用户名
-sudo docker pull ghcr.io/你的小写用户名/chronometria:latest
+sudo docker login ghcr.io -u 你的用户名
+sudo docker pull ghcr.io/psamathee/chronometria:latest
 ```
 
 > 绿联图形界面可能使用独立的镜像仓库凭据。如果遇到 `unauthorized`，可以在图形界面中添加 ghcr.io 凭据，或者全程使用同一个 `sudo docker compose` 命令环境。
@@ -146,12 +146,12 @@ sudo docker pull ghcr.io/你的小写用户名/chronometria:latest
 
 > 注意：如果你的项目库直接放在 `/volume1/LibraryA` 这类位置，那么父目录实际上是整个 `/volume1`，整卷挂载会让进程接触该用户可读写的全部内容。建议使用下文的逐库挂载方式，避免整卷授权。不要把 `docker` 目录列为项目库。
 
-示例 `compose.yaml`（请替换其中的镜像用户名、路径、UID/GID 和库名）：
+示例 `compose.yaml`（请替换其中的路径、UID/GID 和库名）：
 
 ```yaml
 services:
   chronometria:
-    image: ghcr.io/yourname/chronometria:latest
+    image: ghcr.io/psamathee/chronometria:latest
     container_name: Chronometria
     restart: unless-stopped
     user: "1000:10"
@@ -177,7 +177,6 @@ networks:
 
 需要按实际情况修改：
 
-- `image` 中的 `yourname`：镜像所属用户名（小写）；
 - 父目录 `source`（示例为 `/volume1/Archives`）；
 - `user` 中的 UID 和 GID（用 `id -u` 和 `id -g` 核实）；
 - `LIBRARIES`：要开放的一级文件夹名，多个用英文逗号分隔，例如 `LibraryA,LibraryB`。名称不能包含逗号、路径分隔符或前后空格，只开放列出的库。
@@ -244,7 +243,7 @@ sudo docker compose logs --tail 30
 
 | 配置 | 说明 |
 | --- | --- |
-| `image` | 镜像地址，形如 `ghcr.io/你的小写用户名/chronometria:latest`，也可固定为 `sha-<提交哈希>` 标签 |
+| `image` | 镜像地址，形如 `ghcr.io/psamathee/chronometria:latest`，也可固定为 `sha-<提交哈希>` 标签 |
 | `user` | 运行容器的 UID:GID，必须对 `data` 和所选项目库有读写权限 |
 | `LIBRARIES` | 开放的顶级项目库目录名，英文逗号分隔；只开放列出的库 |
 | `/data` 挂载 | 管理员账号、密钥、索引、同步基线和旧版本；必须与项目库分开，不能位于任何项目库内部 |
@@ -307,7 +306,7 @@ printf '至少14个字符的新密码\n' | sudo docker exec -i Chronometria /chr
 旧版设备需要重新配对。旧版客户端界面可能仍写着十分钟有效，但新服务端的库配对码是长期有效的，需要与管理员账号密码一起使用。不要使用旧版 `-invite` 命令。管理员可以配对各个库，而设备拿到的授权只对应单个库；此版本没有其他用户角色。
 
 **Q：提示 `unauthorized` 或拉不到镜像？**
-确认镜像名中的用户名已改为小写、已用带 `read:packages` 权限的令牌登录 `ghcr.io`，并且 NAS 图形界面与命令行使用同一套镜像仓库凭据。
+确认已用带 `read:packages` 权限的令牌登录 `ghcr.io`，并且 NAS 图形界面与命令行使用同一套镜像仓库凭据。
 
 **Q：容器启动报“身份文件与 data 不匹配”或“库不存在或是链接”？**
 检查项目库目录是否真实存在而非符号链接、是否被重命名，以及该目录中的 `Chronometria.txt` 是否与 `data` 中登记的信息一致。请先备份，不要直接删除或覆盖。
@@ -443,15 +442,15 @@ You will need:
 
 1. **A NAS that supports Docker Compose**. The instructions below use a UGREEN NAS as an example; Synology, QNAP, and others can follow the same steps with adjusted paths.
 2. **A dedicated domain name and TLS certificate**, plus Nginx (or another reverse proxy) running on the NAS. Inside the container, the Shilu server only listens on `127.0.0.1:18767` and must be accessed over HTTPS from outside.
-3. **The server image**: `ghcr.io/your-lowercase-username/chronometria:latest` (a `sha-<commit>` tag is also published for pinning a version).
+3. **The server image**: `ghcr.io/psamathee/chronometria:latest` (a `sha-<commit>` tag is also published for pinning a version).
 
 ### 1. Get the image
 
 We recommend keeping the image private. Go to your GitHub avatar → **Settings → Developer settings → Personal access tokens → Tokens (classic)**, and create a token with an expiration date and only the `read:packages` scope. Then log in to the registry from the NAS SSH terminal (paste the token at the password prompt; **never put the token in YAML**):
 
 ```sh
-sudo docker login ghcr.io -u YOUR_GITHUB_USERNAME
-sudo docker pull ghcr.io/your-lowercase-username/chronometria:latest
+sudo docker login ghcr.io -u YOUR_USERNAME
+sudo docker pull ghcr.io/psamathee/chronometria:latest
 ```
 
 > The UGREEN web UI may use separate registry credentials. If you get `unauthorized`, add ghcr.io credentials in the web UI, or use the same `sudo docker compose` environment for everything.
@@ -462,12 +461,12 @@ We recommend keeping your libraries under a dedicated parent directory such as `
 
 > Note: If your libraries are placed directly under `/volume1/LibraryA`, then the parent directory is actually the entire `/volume1`, and mounting the whole volume lets the process access everything that user can read and write. Use per-library mounts as shown below to avoid granting the whole volume. Do not list the `docker` directory as a library.
 
-Example `compose.yaml` (replace the image username, paths, UID/GID, and library names):
+Example `compose.yaml` (replace the paths, UID/GID, and library names):
 
 ```yaml
 services:
   chronometria:
-    image: ghcr.io/yourname/chronometria:latest
+    image: ghcr.io/psamathee/chronometria:latest
     container_name: Chronometria
     restart: unless-stopped
     user: "1000:10"
@@ -493,7 +492,6 @@ networks:
 
 Change these values as needed:
 
-- `yourname` in `image`: the registry/username that owns the image (lowercase);
 - the parent directory `source` (example: `/volume1/Archives`);
 - the UID and GID in `user` (verify with `id -u` and `id -g`);
 - `LIBRARIES`: the top-level folder names to expose, separated by English commas, for example `LibraryA,LibraryB`. Names cannot contain commas, path separators, or leading/trailing spaces. Only listed libraries are exposed.
@@ -560,7 +558,7 @@ Main configuration options in `compose.yaml`:
 
 | Option | Description |
 | --- | --- |
-| `image` | Image address, such as `ghcr.io/your-lowercase-username/chronometria:latest`, or pinned to a `sha-<commit>` tag |
+| `image` | Image address, such as `ghcr.io/psamathee/chronometria:latest`, or pinned to a `sha-<commit>` tag |
 | `user` | UID:GID the container runs as; must have read/write access to `data` and the selected libraries |
 | `LIBRARIES` | Top-level library folder names to expose, comma-separated; only listed libraries are exposed |
 | `/data` mount | Administrator account, keys, index, sync baseline, and old versions; must be separate from libraries and not inside any library |
@@ -624,7 +622,7 @@ The password must be 14 to 512 bytes long.
 Old devices need to pair again. Older client UIs may still say 10 minutes, but library pairing codes on the new server are long-term and must be used with the administrator account and password. Do not use the legacy `-invite` command. The administrator can pair all libraries, while each device's authorization covers only a single library; this version has no other user roles.
 
 **Q: I get `unauthorized` or cannot pull the image?**
-Make sure the username in the image name is lowercase, that you logged in to `ghcr.io` with a token that has `read:packages`, and that the NAS web UI and command line use the same registry credentials.
+Make sure you logged in to `ghcr.io` with a token that has `read:packages`, and that the NAS web UI and command line use the same registry credentials.
 
 **Q: The container reports "identity file does not match data" or "library does not exist or is a symlink"?**
 Check that the library directory actually exists (not a symlink), has not been renamed, and that its `Chronometria.txt` matches what is recorded in `data`. Back it up first; do not delete or overwrite it directly.
