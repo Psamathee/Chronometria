@@ -1,0 +1,21 @@
+# 使用独立站点，在 http 上下文中引入。按实际域名、证书路径和端口修改。
+server {
+    listen 8443 ssl;
+    server_name chrono.example.com;
+    ssl_certificate /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 32g;
+    access_log off;
+    location / {
+        proxy_pass http://127.0.0.1:18767;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Connection "";
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 1800s;
+        proxy_send_timeout 1800s;
+    }
+}

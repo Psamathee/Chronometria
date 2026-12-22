@@ -1,0 +1,24 @@
+services:
+  chronometria:
+    image: ghcr.io/yourname/chronometria:latest
+    container_name: Chronometria
+    restart: unless-stopped
+    user: "1000:10"
+    environment:
+      LIBRARIES: "Uranometria"
+    ports:
+      - "127.0.0.1:18767:18767"
+    volumes:
+      - /volume1/docker/Chronometria/data:/data
+      - type: bind
+        source: /volume1/Archives
+        target: /libraries
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [chronometria]
+networks:
+  chronometria:
+    name: chronometria_net
