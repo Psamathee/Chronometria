@@ -2,35 +2,34 @@
 
 **把自己的资料，安全地同步到自己的 NAS。**
 
-时录（Chronometria）是一套私有云同步方案：Mac 上的「时录 0.5」客户端负责比较和传输文件，Chronometria 服务端运行在你的 NAS 上，负责保存档案、校验身份和记录版本。数据始终留在你的设备里，不经过任何第三方云服务。
+时录（Chronometria）是一套私有云同步与文档整理方案：Mac 上的「时录 0.5」客户端负责浏览、整理、比较和传输文件，Chronometria 服务端运行在你自己的 NAS 上，负责保存档案、校验身份和记录旧版本。数据始终留在你的设备里，不经过任何第三方云服务。
 
-它适合个人、家庭或小团队整理长期档案：你可以把 NAS 上的多个文件夹当作彼此独立的「项目库」，让不同设备只接触自己需要的那个库，并在每次写入前看清方向、留下旧版本。
+> **平台说明**：客户端目前仅开发了 macOS 版本（需要 macOS 14 或更高版本），Windows、Linux 以及浏览器网页客户端暂未提供。没有服务端也可以只使用客户端的本地模式。
 
 ---
 
 ## 目录
 
-- [它能做什么](#它能做什么)
+- [功能特色](#功能特色)
 - [它是怎么工作的](#它是怎么工作的)
-- [开始之前](#开始之前)
-- [快速开始](#快速开始)
-- [日常使用](#日常使用)
+- [Mac 客户端使用](#mac-客户端使用)
+- [服务端部署](#服务端部署)
 - [配置说明](#配置说明)
-- [安全与备份](#安全与备份)
+- [维护与安全](#维护与安全)
 - [常见问题](#常见问题)
-- [项目结构与开发](#项目结构与开发)
 
 ---
 
-## 它能做什么
+## 功能特色
 
-- **数据归自己所有**：服务端跑在自己的 NAS 上，客户端点对点连接你自己配置的 HTTPS 域名。
-- **多项目库**：一个父目录下的每个一级文件夹都可以作为一个独立项目库，例如「Uranometria」「冬夏」「研究资料」。可以只开放其中几个。
+- **本地模式可用**：不部署服务端时，客户端可以单独管理本地工作区；之后也可以随时关联 NAS。
+- **数据归自己所有**：服务端跑在自己的 NAS 上，客户端通过你自己配置的 HTTPS 域名连接。
+- **多项目库**：NAS 上一个父目录下的每个一级文件夹都可以作为一个独立项目库，可以只开放其中几个。
 - **按库授权**：每个项目库有自己的身份文件和长期配对码；一台设备配对后只获得那一个库的权限，互不影响。
-- **先比较，再同步**：客户端先对比本地与 NAS 的差异，由你确认同步方向后才写入，不会在后台悄悄改动文件。
-- **不静默删除**：同步只新增或覆盖，不会因为一端缺少文件就删除另一端的资料。
-- **写入前留底**：覆盖已有文件前，旧版本会保存到服务端的 `data` 目录（以及客户端自己的版本目录），方便找回。
-- **完整校验与原子写入**：文件以 SHA-256 校验完整性，先写入临时文件再替换目标，传输中断不会留下半截文件；服务端还会拒绝两端状态已经变化的覆盖操作。
+- **先比较，再同步**：客户端先对比本地与 NAS 的差异，由你勾选文件并确认同步方向后才写入，不会在后台悄悄改动文件。
+- **不静默删除**：同步只新增或覆盖，不会因为一端缺少文件就删除另一端的资料；目标端多出来的文件也不会被删除。
+- **写入前留底**：覆盖已有文件前，旧版本会保存到服务端 `data` 目录（以及客户端本地的版本目录），方便找回。
+- **完整校验与原子写入**：文件以 SHA-256 校验完整性，先写入临时文件再替换目标，传输中断不会留下半截文件；如果两端状态在比较后发生变化，会停止操作并提示重新比较。
 - **单管理员、一次性注册**：首次启动生成一次性初始化码，注册管理员后注册入口永久关闭。
 - **最小权限运行**：容器只读根文件系统、丢弃全部 Linux 能力、以普通用户运行，服务端口只监听本机回环地址，由 HTTPS 反向代理对外提供服务。
 
@@ -42,15 +41,13 @@
 
 | 部分 | 运行位置 | 作用 |
 | --- | --- | --- |
-| 时录 0.5（Mac 客户端） | 你的 Mac | 选择本地文件夹作为工作区，比较差异、确认方向并传输文件 |
+| 时录 0.5（Mac 客户端） | 你的 Mac | 打开本地工作区，比较差异、确认方向并传输文件 |
 | Chronometria 服务端 | NAS 的 Docker 容器 | 提供项目库索引、下载、上传接口，管理管理员账号与设备授权 |
-| HTTPS 反向代理（如 Nginx） | NAS 或同机容器 | 将公网 HTTPS 请求转发给本机的时录服务端 |
-
-数据流向大致如下：
+| HTTPS 反向代理（如 Nginx） | NAS 或同机容器 | 将 HTTPS 请求转发给本机的时录服务端 |
 
 ```text
 Mac「时录 0.5」工作区
-        │  ① 对比（索引） ② 上传 / 下载（经 HTTPS + 设备凭据）
+        │  ① 对比索引  ② 上传 / 下载（经 HTTPS + 设备凭据）
         ▼
 Nginx HTTPS 反向代理
         │
@@ -62,55 +59,71 @@ Chronometria 容器 ──► /libraries/<项目库>   你的档案文件
 
 **几个关键概念：**
 
-- **项目库（Library）**：`/libraries` 下的一个一级文件夹，例如 `/volume1/Archives/Uranometria`。首次启动时，服务端会在库根目录创建一个保留文件 `Chronometria.txt`，其中包含库 ID 和长期配对码。该文件不会被索引、下载或上传，也不应通过其他方式分享。
-- **初始化码**：首次启动时生成在 `data/Setup.txt`，只用于注册首位管理员，注册成功后应删除文件。
+- **项目库（Library）**：`/libraries` 下的一个一级文件夹，例如 `/volume1/Archives/LibraryA`。首次启动时，服务端会在库根目录创建一个保留文件 `Chronometria.txt`，其中包含库 ID 和长期配对码。该文件不会被索引、下载或上传，也不应通过其他方式分享。
+- **初始化码**：首次启动时生成在 `data/Setup.txt`，只用于注册首位管理员，注册成功后应删除该文件。
 - **配对码**：每个项目库一份，长期有效。配对时需要同时提供管理员账号、密码和该库的配对码；成功后设备获得只属于该库的设备凭据。
-- **同步基线**：客户端在本地保存每个工作区上次同步后的文件指纹，用来判断某个文件是「一方更新」「双方一致」还是「两端都改了」，从而给出可靠的同步建议。
+- **同步基线**：客户端在本地保存每个工作区上次同步后的文件指纹，用来判断文件是「本地已改」「NAS 已改」还是「双方已改」，从而给出可靠的同步建议。
 
-> Mac 客户端「时录 0.5」独立分发、独立安装（需要 macOS 14 或更高版本），不在本仓库中。本仓库包含服务端、测试、部署配置和说明文档。
+> Mac 客户端「时录 0.5」独立分发、独立安装，不在本仓库中。本仓库包含服务端、部署配置和说明文档。
 
 ---
 
-## 开始之前
+## Mac 客户端使用
+
+### 安装与启动
+
+在 Mac 上安装「时录 0.5」（要求 macOS 14 或更高版本），打开后通过**添加工作区**开始使用。每个工作区对应一个本地项目文件夹。
+
+客户端除了同步，还提供文档浏览与预览、搜索、标签筛选、版本整理、文件标注与备注等整理功能；这些功能在本地模式下即可使用。
+
+### 模式一：本地模式（不需要服务端）
+
+不部署 NAS 服务端也能完整使用客户端来管理本地资料：
+
+1. 点击**添加工作区**，选择**本地工作区**。
+2. 选取 Mac 上的一个文件夹，或者新建本地项目文件夹。
+3. 之后即可在这个工作区里浏览、筛选、预览和整理文件；文件只保存在本机。
+4. 以后需要同步时，可以在**工作区设置**里再关联 NAS。
+
+如果 NAS 已经通过 Finder 挂载到本机，也可以直接选择已挂载的 NAS 文件夹作为关联目标，此时相当于在两个本地文件夹之间比较和同步，同样不需要运行 Chronometria 服务端。
+
+本地模式下的修改不会自动上传；删除和覆盖等操作由你在客户端中确认，客户端也会保留必要的本地版本。
+
+### 模式二：连接时录服务端
+
+已经部署好 Chronometria 服务端后，可以按照以下步骤创建联网工作区：
+
+1. 先按[服务端部署](#服务端部署)完成 NAS 配置与管理员注册。
+2. 进入目标项目库根目录，例如 `/volume1/Archives/LibraryA/Chronometria.txt`。第二行是库 ID，第三行 `Pairing code:` 后面的是**长期配对码**——只复制冒号后面的那串字符，不要复制整行。它和 `Setup.txt` 里的初始化码用途不同。
+3. 打开「时录 0.5」→ **添加工作区** → 选择本地文件夹 → 选择**时录服务端** → **公网 · Nginx HTTPS**。
+4. 填入同一个 HTTPS 地址（例如 `https://chrono.example.com:8443`，不带路径）、管理员账号、密码和该库配对码。客户端界面中的「整个 NAS 档案根目录」表示刚配对的**单个**项目库，而不是整台 NAS。
+5. 如果有多个项目库，为每个库重复添加工作区，更换本地文件夹和配对码。建议一个库对应一个本地目录。
+
+> 旧版客户端界面可能仍显示「10 分钟有效」或「旧版局域网直连」。新服务端的库配对码长期有效，需与管理员账号密码一起使用；旧版设备需要重新配对，请勿再使用旧版 `-invite` 命令。
+
+### 比较与同步
+
+- 打开已配对的工作区或点击**重新比较工作区**，客户端会扫描本地文件夹和对应的 NAS 项目库，列出每个文件的比较结果：**两端一致**、**仅本地**、**仅 NAS**、**本地已改**、**NAS 已改**、**双方已改**、**内容不同**、**类型冲突**等。
+- 你可以勾选需要同步的文件，并选择同步方向（上传到 NAS 或下载到本地）。**双方都改过或无法判断新旧的文件默认跳过**，需要你核对后再决定。
+- 只有确认后才会实际传输；每次传输前客户端都会再次校验文件指纹。如果两端状态在比较后发生变化，会停止并提示重新比较。
+- 目录结构也会同步；如果两端出现仅大小写不同的同名路径、符号链接或文件/目录类型冲突，会拒绝操作并提示核对。
+- 单个文件大小上限为 32 GiB。
+- 覆盖文件前，旧版本会保存在服务端 `data/libraries/.../Versions/` 和客户端本地版本目录中；这属于额外保险，不能替代独立备份。
+- 同步不会删除文件：本地或 NAS 上多出来的文件不会被另一端删除，需要删除时请自行确认后处理。
+
+---
+
+## 服务端部署
+
+### 开始之前
 
 你需要准备：
 
-1. **一台 Mac**，安装「时录 0.5」客户端。
-2. **一台支持 Docker Compose 的 NAS**。下文以绿联 NAS 为例，群晖、威联通等只要支持 Docker Compose 也可参照调整路径。
-3. **一个 GitHub 账号**。GitHub Actions 会自动测试代码并构建多架构（amd64 / arm64）容器镜像，镜像发布到 GitHub Container Registry（GHCR）。
-4. **一个独立域名和 TLS 证书**，以及运行在 NAS 上的 Nginx（或其他反向代理）。时录服务端只监听 `127.0.0.1:18767`，对外必须通过 HTTPS 访问。
+1. **一台支持 Docker Compose 的 NAS**。下文以绿联 NAS 为例，群晖、威联通等只要支持 Docker Compose 也可参照调整路径。
+2. **一个独立域名和 TLS 证书**，以及运行在 NAS 上的 Nginx（或其他反向代理）。时录服务端在容器内只监听 `127.0.0.1:18767`，对外必须通过 HTTPS 访问。
+3. **服务端镜像**：`ghcr.io/你的小写用户名/chronometria:latest`（也提供 `sha-<提交哈希>` 标签用于固定版本）。
 
----
-
-## 快速开始
-
-### 1. 把项目放到 GitHub，让 Actions 构建镜像
-
-1. 在 GitHub 上新建一个**私有**仓库（也可以使用 `gh repo create`，见下方命令）。
-2. 将本仓库推送到该仓库（注意不要提交个人档案、NAS 运行数据，以及 `Setup.txt`、`Chronometria.txt`、`account.json`、`identity.json` 等敏感文件，`.gitignore` 已默认排除）。
-3. 打开仓库的 **Actions → Chronometria**。工作流会自动执行测试，并构建 `linux/amd64` 与 `linux/arm64` 镜像推送到：
-
-   ```text
-   ghcr.io/你的小写用户名/chronometria:latest
-   ghcr.io/你的小写用户名/chronometria:sha-<提交哈希>
-   ```
-
-   构建完成后，运行摘要里也会显示实际镜像地址。首次发布如果提示权限不足，请到仓库 Settings → Actions → General 确认工作流可以写入 Packages；工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`，不要把个人令牌写进仓库。
-
-使用 GitHub CLI 创建私有仓库并推送：
-
-```sh
-cd Chronometria
-git init -b main
-git add .github/workflows/image.yml .dockerignore .gitignore Dockerfile README.md Server compose.yaml nginx.conf.example
-git status --short
-git commit -m "Initial Chronometria NAS server"
-gh repo create Chronometria --private --source=. --remote=origin --push
-```
-
-> 建议不要把本地构建出来的 `.app` 应用包、`.DS_Store` 或个人数据目录放进这个仓库。只需要提交上面列出的服务端和部署文件。
-
-### 2. 让 NAS 取得镜像
+### 1. 取得镜像
 
 建议镜像保持私有。到 GitHub 头像 → **Settings → Developer settings → Personal access tokens → Tokens (classic)**，新建一个设有有效期、且只勾选 `read:packages` 权限的令牌。然后在 NAS 的 SSH 终端登录镜像仓库（密码提示处粘贴令牌，**切勿把令牌写进 YAML**）：
 
@@ -120,44 +133,75 @@ sudo docker pull ghcr.io/你的小写用户名/chronometria:latest
 ```
 
 > 绿联图形界面可能使用独立的镜像仓库凭据。如果遇到 `unauthorized`，可以在图形界面中添加 ghcr.io 凭据，或者全程使用同一个 `sudo docker compose` 命令环境。
->
-> 也可以选择在 GitHub Packages 中把该容器包单独设为 Public，这样任何人都能拉取镜像；请确认接受这一点再修改，不要公开个人资料、私钥、运行数据和令牌。
 
-### 3. 部署到 NAS
+### 2. 准备目录与 Compose 配置
 
 建议把项目库集中在一个专用的父目录中，例如 `/volume1/Archives`，管理员配置单独放在 `/volume1/docker/Chronometria/data`。**项目库目录必须事先存在。**
 
-> 注意：如果你的项目库直接放在 `/volume1/Uranometria` 这类位置，那么父目录实际上是整个 `/volume1`，整卷挂载会让进程接触该用户可读写的全部内容。建议使用下文的逐库挂载方式，避免整卷授权。不要把 `docker` 目录列为项目库。
+> 注意：如果你的项目库直接放在 `/volume1/LibraryA` 这类位置，那么父目录实际上是整个 `/volume1`，整卷挂载会让进程接触该用户可读写的全部内容。建议使用下文的逐库挂载方式，避免整卷授权。不要把 `docker` 目录列为项目库。
 
-#### 方式 A：在绿联 Docker 图形界面创建项目
+示例 `compose.yaml`（请替换其中的镜像用户名、路径、UID/GID 和库名）：
 
-1. 打开 **Docker → 项目 → 创建**，项目名填 `chronometria`，粘贴 `compose.yaml` 全文。
-2. 按实际情况替换：
-   - `image` 中的 `yourname`：你的 GitHub 用户名（小写）；
-   - 父目录 `source`（示例为 `/volume1/Archives`）；
-   - `user` 中的 UID 和 GID（用 `id -u` 和 `id -g` 核实）；
-   - `LIBRARIES`：要开放的一级文件夹名，多个用英文逗号分隔，例如 `Uranometria,冬夏,研究资料`。名称不能包含逗号、路径分隔符或前后空格。
-3. 先创建好 `data` 目录，并给运行容器的普通账号授予 `data` 和所选项目库的读写权限。
-4. 首次部署建议先用两个不含敏感内容的测试目录验证流程。
+```yaml
+services:
+  chronometria:
+    image: ghcr.io/yourname/chronometria:latest
+    container_name: Chronometria
+    restart: unless-stopped
+    user: "1000:10"
+    environment:
+      LIBRARIES: "LibraryA"
+    ports:
+      - "127.0.0.1:18767:18767"
+    volumes:
+      - /volume1/docker/Chronometria/data:/data
+      - type: bind
+        source: /volume1/Archives
+        target: /libraries
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [chronometria]
+networks:
+  chronometria:
+    name: chronometria_net
+```
 
-如果各项目库直接放在 `/volume1` 或分散在多个位置，保留 `/data` 挂载，把 `compose.yaml` 中整个 `/libraries` 挂载项替换为逐库挂载，并把 `LIBRARIES` 设为对应名称：
+需要按实际情况修改：
+
+- `image` 中的 `yourname`：镜像所属用户名（小写）；
+- 父目录 `source`（示例为 `/volume1/Archives`）；
+- `user` 中的 UID 和 GID（用 `id -u` 和 `id -g` 核实）；
+- `LIBRARIES`：要开放的一级文件夹名，多个用英文逗号分隔，例如 `LibraryA,LibraryB`。名称不能包含逗号、路径分隔符或前后空格，只开放列出的库。
+
+先创建好 `data` 目录，并给运行容器的普通账号授予 `data` 和所选项目库的读写权限。首次部署建议先用两个不含敏感内容的测试目录验证流程。
+
+如果各项目库直接放在 `/volume1` 或分散在多个位置，保留 `/data` 挂载，把上面整个 `/libraries` 挂载项替换为逐库挂载，并把 `LIBRARIES` 设为对应名称：
 
 ```yaml
       - type: bind
-        source: /volume1/Uranometria
-        target: /libraries/Uranometria
+        source: /volume1/LibraryA
+        target: /libraries/LibraryA
         bind:
           create_host_path: false
       - type: bind
-        source: /volume1/研究资料
-        target: /libraries/研究资料
+        source: /volume1/LibraryB
+        target: /libraries/LibraryB
         bind:
           create_host_path: false
 ```
 
-#### 方式 B：使用 SSH 命令行
+### 3. 启动服务端
 
-把修改好的文件和 `compose.yaml` 放入 `/volume1/docker/Chronometria`，然后执行：
+**方式 A：在绿联 Docker 图形界面创建项目**
+
+打开 **Docker → 项目 → 创建**，项目名填 `chronometria`，粘贴修改好的 `compose.yaml` 全文，然后创建并启动。
+
+**方式 B：使用 SSH 命令行**
+
+把修改好的 `compose.yaml` 放入 `/volume1/docker/Chronometria`，然后执行：
 
 ```sh
 cd /volume1/docker/Chronometria
@@ -184,24 +228,7 @@ sudo docker compose logs --tail 30
 2. 浏览器访问 `https://你的域名:端口/`，输入初始化码、管理员账号、密码（至少 14 个字符）和确认密码。
 3. 注册成功后注册入口自动关闭，请删除 `Setup.txt`。网页只展示注册状态，不提供文件管理或多人注册。
 
-### 6. 在 Mac 客户端配对工作区
-
-1. 进入目标项目库根目录，例如 `/volume1/Archives/Uranometria/Chronometria.txt`。第二行是库 ID，第三行 `Pairing code:` 后面的是**长期配对码**——只复制冒号后面的那串字符，不要复制整行。它和 `Setup.txt` 用途不同。
-2. 打开 Mac「时录 0.5」→ **添加工作区** → 选择本地文件夹 → **时录服务端** → **公网 · Nginx HTTPS**。
-3. 填入同一个 HTTPS 地址、管理员账号、密码和该库配对码。客户端界面中「选择整个 NAS 档案根目录」表示刚配对的**单个**项目库。
-4. 如果有多个项目库，为每个库重复添加工作区，更换本地文件夹和配对码。建议一个库对应一个本地目录。
-
-> 首次同步前请核对同步方向和差异列表，确认无误后再执行。
-
----
-
-## 日常使用
-
-- 打开已配对的工作区时，客户端会分别扫描本地文件夹和对应的 NAS 项目库，并列出每个文件的比较结果。
-- 你可以选择把本地变化上传到 NAS，或把 NAS 的变化下载到本地；只有确认后才会实际传输。写入前客户端会再次核对文件指纹，如果两端在比较后发生变化，会停止并提示重新比较。
-- 目录结构也会同步；如果两端出现仅大小写不同的同名路径、符号链接或文件/目录类型冲突，会拒绝操作并提示核对。
-- 单个文件大小上限为 32 GiB。
-- 覆盖文件前，旧版本会保存在服务端 `data/libraries/.../Versions/` 和客户端本地版本目录中；这属于额外保险，不能替代独立备份。
+之后按[Mac 客户端使用](#mac-客户端使用)中的「连接时录服务端」配对工作区。
 
 ---
 
@@ -211,7 +238,7 @@ sudo docker compose logs --tail 30
 
 | 配置 | 说明 |
 | --- | --- |
-| `image` | 镜像地址，形如 `ghcr.io/你的小写用户名/chronometria:latest`，生产环境也可固定为 `sha-<提交哈希>` 标签 |
+| `image` | 镜像地址，形如 `ghcr.io/你的小写用户名/chronometria:latest`，也可固定为 `sha-<提交哈希>` 标签 |
 | `user` | 运行容器的 UID:GID，必须对 `data` 和所选项目库有读写权限 |
 | `LIBRARIES` | 开放的顶级项目库目录名，英文逗号分隔；只开放列出的库 |
 | `/data` 挂载 | 管理员账号、密钥、索引、同步基线和旧版本；必须与项目库分开，不能位于任何项目库内部 |
@@ -223,7 +250,7 @@ sudo docker compose logs --tail 30
 
 ---
 
-## 安全与备份
+## 维护与安全
 
 - **定期备份 `data` 目录和各个项目库中的 `Chronometria.txt`。** 另外也建议保留独立的文件快照；应用内旧版本目录不能代替备份。
 - **不要重命名已绑定的项目库目录**：身份文件与服务端登记不一致时，容器会拒绝启动，而不是覆盖原文件。
@@ -233,9 +260,34 @@ sudo docker compose logs --tail 30
 - **暂时关闭某个库**：从 `LIBRARIES` 中移除名称即可，重新加回后原有设备授权仍然保留。
 - **只对外开放 HTTPS**，不要在公网暴露 `18767`，也不要将 `data` 目录挂载到项目库或通过其他工具分享。
 
+**查看和撤销已配对设备：**
+
+```sh
+sudo docker exec Chronometria /chronometria -devices
+sudo docker exec Chronometria /chronometria -revoke 设备ID
+sudo docker exec Chronometria /chronometria -revoke all
+```
+
+设备列表从左到右依次为设备 ID、UTC 配对时间和所属库 ID。把 `设备ID` 替换为实际值；最后一条会撤销所有库的全部设备。
+
+**更新服务端：**
+
+拉取新版本镜像后，在同一个 Compose 项目目录执行：
+
+```sh
+sudo docker compose pull
+sudo docker compose up -d
+```
+
 ---
 
 ## 常见问题
+
+**Q：没有 NAS 或不想部署服务端，能用吗？**
+可以，直接使用 Mac 客户端的本地模式管理本地工作区；需要同步时再关联 NAS 或部署服务端。
+
+**Q：会支持 Windows、Linux 或网页版吗？**
+目前只开发了 macOS 客户端，其他平台暂未提供。客户端依赖本机文件夹的读写与版本管理，浏览器端受本地文件系统权限限制较大，后续是否推出其他平台版本请以更新说明为准。
 
 **Q：忘记管理员密码怎么办？**
 可以在 NAS 上重置单用户账号（会同时取消所有旧设备授权，设备需要重新配对）：
@@ -246,58 +298,14 @@ printf '至少14个字符的新密码\n' | sudo docker exec -i Chronometria /chr
 
 密码长度为 14 至 512 字节。
 
-**Q：如何查看和撤销已配对设备？**
-
-```sh
-sudo docker exec Chronometria /chronometria -devices
-sudo docker exec Chronometria /chronometria -revoke 设备ID
-sudo docker exec Chronometria /chronometria -revoke all
-```
-
-设备列表从左到右依次为设备 ID、UTC 配对时间和所属库 ID。把 `设备ID` 替换为实际值；最后一条会撤销所有库的全部设备。撤销后也可以把对应库的 `Chronometria.txt` 移走再启动容器，以轮换该库的配对码。
-
 **Q：旧版客户端提示配对码十分钟有效？**
 旧版设备需要重新配对。旧版客户端界面可能仍写着十分钟有效，但新服务端的库配对码是长期有效的，需要与管理员账号密码一起使用。不要使用旧版 `-invite` 命令。管理员可以配对各个库，而设备拿到的授权只对应单个库；此版本没有其他用户角色。
 
 **Q：提示 `unauthorized` 或拉不到镜像？**
-确认镜像名中的 GitHub 用户名已改为小写、已用带 `read:packages` 权限的令牌登录 `ghcr.io`，并且 NAS 图形界面与命令行使用同一套镜像仓库凭据。
+确认镜像名中的用户名已改为小写、已用带 `read:packages` 权限的令牌登录 `ghcr.io`，并且 NAS 图形界面与命令行使用同一套镜像仓库凭据。
 
 **Q：容器启动报“身份文件与 data 不匹配”或“库不存在或是链接”？**
 检查项目库目录是否真实存在而非符号链接、是否被重命名，以及该目录中的 `Chronometria.txt` 是否与 `data` 中登记的信息一致。请先备份，不要直接删除或覆盖。
 
-**Q：如何更新服务端？**
-把修改提交到 `main` 并推送，等待 GitHub Actions 完成，然后在 NAS 上对同一个 Compose 项目重新拉取镜像并部署（`sudo docker compose pull && sudo docker compose up -d`）。工作流同时发布 `sha-提交哈希` 标签，便于固定版本。
-
 **Q：同步时会不会删除本地或 NAS 的文件？**
 不会。同步只新增或覆盖目标文件，不会因为另一端缺少文件而删除；源文件不存在时也会报错停止。需要删除文件时，请在确认目标状态后自行处理。
-
----
-
-## 项目结构与开发
-
-```text
-Chronometria/
-├── .github/workflows/image.yml   # 测试 + 构建并推送多架构镜像
-├── Server/                       # Go 服务端源码与测试
-│   ├── main.go                   # 入口、子命令（client、设备管理等）
-│   ├── hub.go                    # 多项目库路由、首次注册网页、配对
-│   ├── auth.go                   # 单管理员账号、设备凭据、网关
-│   ├── network.go                # HTTP API、TLS 身份、客户端连接
-│   ├── storage.go                # 安全文件存储、原子写入、旧版本
-│   ├── sync.go                   # 三向比较与同步逻辑
-│   └── *_test.go                 # 自动化测试
-├── Dockerfile                    # 多阶段构建，生成无依赖的 scratch 镜像
-├── compose.yaml                  # 绿联 NAS 部署示例
-├── nginx.conf.example            # HTTPS 反向代理示例
-└── README.md
-```
-
-本地运行测试（需要 Go）：
-
-```sh
-cd Server
-go test -race ./...
-go vet ./...
-```
-
-服务端二进制通过环境变量和命令行参数配置：`-libraries -root /libraries -state /data` 为多项目库模式；另有 `-devices`、`-revoke`、`-account`、`-pair` 等维护参数，以及供旧版单库模式使用的 `-proxy`、`-invite` 等选项。
