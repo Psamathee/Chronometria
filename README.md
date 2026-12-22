@@ -1,3 +1,9 @@
+<a id="zh"></a>
+<p align="center">
+  <a href="#zh"><img src="https://img.shields.io/badge/中文版-175e4c?style=for-the-badge" alt="中文版"></a>
+  <a href="#en"><img src="https://img.shields.io/badge/English-52665d?style=for-the-badge" alt="English"></a>
+</p>
+
 # 时录 · Chronometria
 
 **把自己的资料，安全地同步到自己的 NAS。**
@@ -278,7 +284,6 @@ sudo docker exec Chronometria /chronometria -revoke all
 sudo docker compose pull
 sudo docker compose up -d
 ```
-
 ---
 
 ## 常见问题
@@ -309,3 +314,324 @@ printf '至少14个字符的新密码\n' | sudo docker exec -i Chronometria /chr
 
 **Q：同步时会不会删除本地或 NAS 的文件？**
 不会。同步只新增或覆盖目标文件，不会因为另一端缺少文件而删除；源文件不存在时也会报错停止。需要删除文件时，请在确认目标状态后自行处理。
+
+---
+---
+
+<a id="en"></a>
+
+# Shilu · Chronometria
+
+**Sync your files, safely, to your own NAS.**
+
+Shilu (Chronometria) is a private cloud sync and document organization solution: the **Shilu 0.5** client on your Mac browses, organizes, compares, and transfers files, while the Chronometria server runs on your own NAS and stores your libraries, verifies identities, and keeps old versions. Your data always stays on your own devices and never passes through a third-party cloud service.
+
+> **Platform note**: The client is currently available for macOS only (requires macOS 14 or later). Windows, Linux, and browser-based clients are not available yet. You can also use the client in local mode without a server.
+
+---
+
+## Contents
+
+- [Features](#features)
+- [How It Works](#how-it-works)
+- [Using the macOS Client](#using-the-macos-client)
+- [Server Deployment](#server-deployment)
+- [Configuration Reference](#configuration-reference)
+- [Maintenance and Security](#maintenance-and-security)
+- [FAQ](#faq)
+
+---
+
+## Features
+
+- **Works in local mode**: Without a server, the client can manage local workspaces on its own; you can associate a NAS later at any time.
+- **Your data stays yours**: The server runs on your own NAS, and the client connects through an HTTPS domain you configure yourself.
+- **Multiple libraries**: Each top-level folder under a parent directory on the NAS can be an independent library, and you can expose only some of them.
+- **Per-library authorization**: Each library has its own identity file and long-term pairing code. After pairing, a device is authorized only for that library and cannot affect the others.
+- **Compare first, then sync**: The client compares your local folder with the NAS first, and only writes after you select files and confirm the sync direction. Nothing changes silently in the background.
+- **No silent deletion**: Sync only adds or overwrites files; it never deletes data on one side just because a file is missing on the other, and extra files on the target are not deleted either.
+- **Backups before overwrite**: Before overwriting an existing file, the old version is saved in the server's `data` directory (and in the client's local versions directory) for recovery.
+- **Full verification and atomic writes**: Files are verified with SHA-256, written to a temporary file first, and then moved into place, so an interrupted transfer never leaves a half-written file. If either side changes after comparison, the operation stops and asks you to compare again.
+- **Single administrator, one-time registration**: A one-time setup code is generated on first launch, and the registration entry closes permanently once the administrator is registered.
+- **Least-privilege container**: The container uses a read-only root filesystem, drops all Linux capabilities, and runs as an unprivileged user. The service port only listens on the local loopback address and is exposed through an HTTPS reverse proxy.
+
+---
+
+## How It Works
+
+The system consists of three parts:
+
+| Part | Location | Role |
+| --- | --- | --- |
+| Shilu 0.5 (macOS client) | Your Mac | Opens local workspaces, compares differences, confirms directions, and transfers files |
+| Chronometria server | Docker container on the NAS | Provides library index, download, and upload APIs; manages the administrator account and device authorization |
+| HTTPS reverse proxy (e.g. Nginx) | NAS or a container on the same host | Forwards HTTPS requests to the local Shilu server |
+
+```text
+Shilu 0.5 workspace on Mac
+        │  ① Compare (index)  ② Upload / download (HTTPS + device credential)
+        ▼
+Nginx HTTPS reverse proxy
+        │
+        ▼
+Chronometria container ──► /libraries/<library>   your archive files
+        │
+        └─────────────────► /data                  keys, account, index, old versions
+```
+
+**Key concepts:**
+
+- **Library**: A top-level folder under `/libraries`, for example `/volume1/Archives/LibraryA`. On first launch, the server creates a reserved file named `Chronometria.txt` in the library root containing the library ID and a long-term pairing code. This file is excluded from indexing, downloads, and uploads, and should never be shared by other means.
+- **Setup code**: Generated at `data/Setup.txt` on first launch. It is used only to register the first administrator and should be deleted after registration succeeds.
+- **Pairing code**: One per library, valid long-term. Pairing requires the administrator account, password, and that library's pairing code together. After success, the device receives a device credential scoped only to that library.
+- **Sync baseline**: The client stores the file fingerprints from the last successful sync for each workspace, so it can tell whether a file was "changed locally", "changed on NAS", or "changed on both sides" and give reliable sync suggestions.
+
+> The Shilu 0.5 macOS client is distributed and installed separately and is not included in this repository. This repository contains the server, deployment configuration, and documentation.
+
+---
+
+## Using the macOS Client
+
+### Installation and first launch
+
+Install **Shilu 0.5** on your Mac (macOS 14 or later), then start by choosing **Add Workspace**. Each workspace corresponds to a local project folder.
+
+In addition to sync, the client provides document browsing and preview, search, tag filtering, version organization, annotations, and notes. These features work in local mode as well.
+
+### Mode 1: Local mode (no server required)
+
+You can use the client to manage local files fully without deploying a NAS server:
+
+1. Click **Add Workspace** and choose **Local Workspace**.
+2. Select a folder on your Mac, or create a new local project folder.
+3. You can then browse, filter, preview, and organize files in this workspace; files are stored only on this Mac.
+4. If you want to sync later, you can associate a NAS in **Workspace Settings**.
+
+If your NAS is already mounted in Finder, you can also associate the mounted NAS folder directly. This compares and syncs between two local folders and still does not require the Chronometria server.
+
+Changes in local mode are not uploaded automatically. Deleting and overwriting are confirmed by you in the client, and the client also keeps the necessary local versions.
+
+### Mode 2: Connect to the Chronometria server
+
+Once the Chronometria server is deployed, follow these steps to create a networked workspace:
+
+1. Complete the NAS setup and administrator registration as described in [Server Deployment](#server-deployment).
+2. Open the target library root, for example `/volume1/Archives/LibraryA/Chronometria.txt`. The second line is the library ID, and the value after `Pairing code:` on the third line is the **long-term pairing code**. Copy only the characters after the colon, not the whole line. It is different from the setup code in `Setup.txt`.
+3. Open **Shilu 0.5** → **Add Workspace** → select a local folder → choose **Shilu Server** → **Public · Nginx HTTPS**.
+4. Enter the same HTTPS address (for example `https://chrono.example.com:8443`, without a path), the administrator account, password, and that library's pairing code. In the client UI, "entire NAS archive root" means the **single library** you just paired, not the whole NAS.
+5. If you have multiple libraries, repeat for each library with a different local folder and pairing code. One local folder per library is recommended.
+
+> Older client versions may still display "valid for 10 minutes" or "legacy LAN direct connection". Library pairing codes on the new server are long-term and must be used together with the administrator account and password. Old devices need to pair again; do not use the legacy `-invite` command.
+
+### Compare and sync
+
+- When you open a paired workspace or click **Compare Workspace Again**, the client scans the local folder and the corresponding NAS library and lists the comparison result for each file: **identical**, **local only**, **NAS only**, **changed locally**, **changed on NAS**, **changed on both sides**, **content differs**, **type conflict**, and so on.
+- You select the files to sync and choose the direction (upload to NAS or download to local). Files that **changed on both sides or whose newer version cannot be determined are skipped by default** and need your review before proceeding.
+- Transfers only start after confirmation. Before every transfer, the client verifies file fingerprints again. If either side changes after comparison, it stops and asks you to compare again.
+- Directory structure is synced as well. If the two sides contain paths that differ only by letter case, symlinks, or file/directory type conflicts, the operation is rejected and you are asked to check.
+- The maximum size of a single file is 32 GiB.
+- Before overwriting a file, the old version is kept in `data/libraries/.../Versions/` on the server and in the client's local versions directory. This is an extra safety net, not a replacement for independent backups.
+- Sync never deletes files: extra files on either the local side or the NAS are not deleted by the other side. If you need to delete files, confirm and handle them yourself.
+
+---
+
+## Server Deployment
+
+### Before you begin
+
+You will need:
+
+1. **A NAS that supports Docker Compose**. The instructions below use a UGREEN NAS as an example; Synology, QNAP, and others can follow the same steps with adjusted paths.
+2. **A dedicated domain name and TLS certificate**, plus Nginx (or another reverse proxy) running on the NAS. Inside the container, the Shilu server only listens on `127.0.0.1:18767` and must be accessed over HTTPS from outside.
+3. **The server image**: `ghcr.io/your-lowercase-username/chronometria:latest` (a `sha-<commit>` tag is also published for pinning a version).
+
+### 1. Get the image
+
+We recommend keeping the image private. Go to your GitHub avatar → **Settings → Developer settings → Personal access tokens → Tokens (classic)**, and create a token with an expiration date and only the `read:packages` scope. Then log in to the registry from the NAS SSH terminal (paste the token at the password prompt; **never put the token in YAML**):
+
+```sh
+sudo docker login ghcr.io -u YOUR_GITHUB_USERNAME
+sudo docker pull ghcr.io/your-lowercase-username/chronometria:latest
+```
+
+> The UGREEN web UI may use separate registry credentials. If you get `unauthorized`, add ghcr.io credentials in the web UI, or use the same `sudo docker compose` environment for everything.
+
+### 2. Prepare directories and the Compose configuration
+
+We recommend keeping your libraries under a dedicated parent directory such as `/volume1/Archives`, with administrator configuration stored separately at `/volume1/docker/Chronometria/data`. **Library directories must already exist.**
+
+> Note: If your libraries are placed directly under `/volume1/LibraryA`, then the parent directory is actually the entire `/volume1`, and mounting the whole volume lets the process access everything that user can read and write. Use per-library mounts as shown below to avoid granting the whole volume. Do not list the `docker` directory as a library.
+
+Example `compose.yaml` (replace the image username, paths, UID/GID, and library names):
+
+```yaml
+services:
+  chronometria:
+    image: ghcr.io/yourname/chronometria:latest
+    container_name: Chronometria
+    restart: unless-stopped
+    user: "1000:10"
+    environment:
+      LIBRARIES: "LibraryA"
+    ports:
+      - "127.0.0.1:18767:18767"
+    volumes:
+      - /volume1/docker/Chronometria/data:/data
+      - type: bind
+        source: /volume1/Archives
+        target: /libraries
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [chronometria]
+networks:
+  chronometria:
+    name: chronometria_net
+```
+
+Change these values as needed:
+
+- `yourname` in `image`: the registry/username that owns the image (lowercase);
+- the parent directory `source` (example: `/volume1/Archives`);
+- the UID and GID in `user` (verify with `id -u` and `id -g`);
+- `LIBRARIES`: the top-level folder names to expose, separated by English commas, for example `LibraryA,LibraryB`. Names cannot contain commas, path separators, or leading/trailing spaces. Only listed libraries are exposed.
+
+Create the `data` directory first, and grant the unprivileged account running the container read and write access to `data` and the selected libraries. For the first deployment, we recommend testing with two directories that contain no sensitive data.
+
+If your libraries live directly under `/volume1` or are scattered across multiple locations, keep the `/data` mount, replace the whole `/libraries` mount above with per-library mounts, and set `LIBRARIES` to the matching names:
+
+```yaml
+      - type: bind
+        source: /volume1/LibraryA
+        target: /libraries/LibraryA
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /volume1/LibraryB
+        target: /libraries/LibraryB
+        bind:
+          create_host_path: false
+```
+
+### 3. Start the server
+
+**Option A: Create the project in the UGREEN Docker web UI**
+
+Open **Docker → Projects → Create**, set the project name to `chronometria`, paste the edited `compose.yaml`, then create and start it.
+
+**Option B: Use the SSH command line**
+
+Place the edited `compose.yaml` in `/volume1/docker/Chronometria`, then run:
+
+```sh
+cd /volume1/docker/Chronometria
+sudo docker compose pull
+sudo docker compose up -d
+sudo docker compose logs --tail 30
+```
+
+Use either the web UI or the command line. Non-existent directories and symlinks are rejected. To add or remove libraries later, update the Compose configuration and recreate the container.
+
+### 4. Configure the HTTPS reverse proxy
+
+See [`nginx.conf.example`](nginx.conf.example) in this repository and replace the domain, certificate paths, and port. Key points:
+
+- Use a **dedicated domain** and reverse proxy the entire `/` path to the Shilu server, preserving the `Authorization` header, query parameters, and the `POST`, `GET`, and `PUT` methods. Old configurations that only forwarded `/v1` must also open the root path.
+- Only expose the HTTPS port publicly; `18767` is a local-only plain HTTP port.
+- For large uploads, raise the request body limit (the example uses `client_max_body_size 32g`), disable request/response buffering, and extend read/write timeouts.
+- If Nginx uses host networking, the upstream address is `http://127.0.0.1:18767`.
+- If Nginx is a bridged container on the same host, first run `sudo docker network connect chronometria_net YOUR_NGINX_CONTAINER`, then change the upstream to `http://chronometria:18767`. We recommend also adding this network to Nginx's own Compose file so it does not lose the connection after recreation.
+
+### 5. Register the administrator
+
+1. After startup, read the one-time setup code from `/volume1/docker/Chronometria/data/Setup.txt` on the NAS. This file should only be readable by the administrator.
+2. Open `https://YOUR_DOMAIN:PORT/` in a browser and enter the setup code, administrator username, password (at least 14 characters), and confirmation.
+3. Registration closes automatically once it succeeds. Delete `Setup.txt`. The web page only shows registration status; it does not provide file management or multi-user registration.
+
+Then pair your workspace as described in [Using the macOS Client](#using-the-macos-client) → "Mode 2: Connect to the Chronometria server".
+
+---
+
+## Configuration Reference
+
+Main configuration options in `compose.yaml`:
+
+| Option | Description |
+| --- | --- |
+| `image` | Image address, such as `ghcr.io/your-lowercase-username/chronometria:latest`, or pinned to a `sha-<commit>` tag |
+| `user` | UID:GID the container runs as; must have read/write access to `data` and the selected libraries |
+| `LIBRARIES` | Top-level library folder names to expose, comma-separated; only listed libraries are exposed |
+| `/data` mount | Administrator account, keys, index, sync baseline, and old versions; must be separate from libraries and not inside any library |
+| `/libraries` mount | Parent directory of libraries or per-library mounts; library directories must already exist |
+| `127.0.0.1:18767:18767` | Listens only on the local loopback address; exposed over HTTPS through the Nginx reverse proxy |
+| `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges` | Container least-privilege hardening |
+
+The container starts in multi-library mode by default (`/chronometria -libraries -root /libraries -state /data`).
+
+---
+
+## Maintenance and Security
+
+- **Back up the `data` directory and each library's `Chronometria.txt` regularly.** Independent file snapshots are also recommended; in-app version directories are not a replacement for backups.
+- **Do not rename a bound library directory**: if the identity file does not match the server records, the container refuses to start instead of overwriting the original file.
+- **Do not copy one library's identity file to another library.** On first launch, the server only creates `Chronometria.txt` in the specified libraries and does not move existing data. If a file with the same name already exists, verify it and back it up separately first.
+- **Do not share `Chronometria.txt`**: the server excludes this reserved file from indexing, downloads, and uploads, but whether other sync tools include it when sharing the whole directory depends on those tools.
+- **If a pairing code leaks**: stop the container, move that library's `Chronometria.txt` to a backup location readable only by the administrator and outside any library, then start the container again. The library gets a new ID and pairing code, old device credentials become invalid and require re-pairing, and other libraries are unaffected.
+- **Temporarily disable a library**: remove its name from `LIBRARIES`. Existing device authorizations are kept when you add it back.
+- **Expose only HTTPS publicly**, never expose `18767` to the internet, and do not mount the `data` directory inside a library or share it through other tools.
+
+**List and revoke paired devices:**
+
+```sh
+sudo docker exec Chronometria /chronometria -devices
+sudo docker exec Chronometria /chronometria -revoke DEVICE_ID
+sudo docker exec Chronometria /chronometria -revoke all
+```
+
+The device list shows, from left to right, the device ID, UTC pairing time, and library ID. Replace `DEVICE_ID` with the actual value; the last command revokes all devices for all libraries.
+
+**Update the server:**
+
+After pulling the new image, run the following in the same Compose project directory:
+
+```sh
+sudo docker compose pull
+sudo docker compose up -d
+```
+
+---
+
+## FAQ
+
+**Q: Can I use it without a NAS or without deploying a server?**
+Yes. Use the Mac client in local mode to manage local workspaces; associate a NAS or deploy the server when you need sync.
+
+**Q: Will Windows, Linux, or a web version be supported?**
+Currently only the macOS client has been developed; other platforms are not available yet. The client relies on local folder read/write and version management; browsers have significant restrictions on local filesystem access. Please refer to release notes for any future platform support.
+
+**Q: What if I forget the administrator password?**
+You can reset the single-user account on the NAS (this also cancels all existing device authorizations, so devices must pair again):
+
+```sh
+printf 'A_PASSWORD_OF_AT_LEAST_14_CHARS\n' | sudo docker exec -i Chronometria /chronometria -account NEW_USERNAME
+```
+
+The password must be 14 to 512 bytes long.
+
+**Q: An old client says the pairing code is valid for 10 minutes?**
+Old devices need to pair again. Older client UIs may still say 10 minutes, but library pairing codes on the new server are long-term and must be used with the administrator account and password. Do not use the legacy `-invite` command. The administrator can pair all libraries, while each device's authorization covers only a single library; this version has no other user roles.
+
+**Q: I get `unauthorized` or cannot pull the image?**
+Make sure the username in the image name is lowercase, that you logged in to `ghcr.io` with a token that has `read:packages`, and that the NAS web UI and command line use the same registry credentials.
+
+**Q: The container reports "identity file does not match data" or "library does not exist or is a symlink"?**
+Check that the library directory actually exists (not a symlink), has not been renamed, and that its `Chronometria.txt` matches what is recorded in `data`. Back it up first; do not delete or overwrite it directly.
+
+**Q: Will sync delete files on my Mac or NAS?**
+No. Sync only adds or overwrites target files; it never deletes a file because it is missing on the other side, and it stops with an error if the source does not exist. If you need to delete files, confirm the target state and handle them yourself.
+
+---
+
+[Back to top / 返回顶部](#zh)
