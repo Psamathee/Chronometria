@@ -1,3 +1,7 @@
 *
-!Server
-!Server/**
+!Server/
+Server/*
+!Server/Cargo.toml
+!Server/Cargo.lock
+!Server/src/
+!Server/src/**

@@ -1,0 +1,7 @@
+services:
+  chronometria:
+    image: chronometria:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: build

@@ -7,3 +7,16 @@ Setup.txt
 Chronometria.txt
 account.json
 identity.json
+/release/
+/.package.*/
+/.build/
+/build/
+/dist/
+/*.app
+/*.dmg
+*.xcuserstate
+__pycache__/
+
+/.swiftpm/
+/Server/target/
+*.sqlite3*
