@@ -30,9 +30,9 @@ fn token(h: &HeaderMap) -> Http<String> {
         .map(str::to_owned)
         .ok_or(Status::UNAUTHORIZED)
 }
-fn path(h: &HeaderMap) -> Http<String> {
+fn path(h: &HeaderMap, field: &str) -> Http<String> {
     let decoded = STANDARD
-        .decode(header(h, "x-chrono-path")?)
+        .decode(header(h, field)?)
         .map_err(|_| Status::BAD_REQUEST)?;
     let path = String::from_utf8(decoded).map_err(|_| Status::BAD_REQUEST)?;
     if !storage::valid(&path) {
@@ -118,7 +118,7 @@ pub async fn index(
 }
 pub async fn download(State(s): State<Shared>, h: HeaderMap) -> Http<Response> {
     let lib = resolve(&s, &h).await?;
-    let path = path(&h)?;
+    let path = path(&h, "x-chrono-path")?;
     let hash = previous(&h)?.ok_or(Status::PRECONDITION_REQUIRED)?;
     let guard = permit(&s.transfers)?;
     let (file, size) = worker(Status::PRECONDITION_FAILED, move || {
@@ -144,7 +144,11 @@ pub async fn upload(State(s): State<Shared>, h: HeaderMap, body: Body) -> Http<S
     let lib = resolve(&s, &h).await?;
     let device = token(&h)?;
     let plan = storage::Plan {
-        path: path(&h)?,
+        folder: h
+            .contains_key("x-chrono-folder")
+            .then(|| path(&h, "x-chrono-folder"))
+            .transpose()?,
+        path: path(&h, "x-chrono-path")?,
         previous: previous(&h)?,
         hash: header(&h, "x-chrono-sha256")?.to_owned(),
         size: header(&h, "x-chrono-size")?

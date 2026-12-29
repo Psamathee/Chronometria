@@ -1,0 +1,34 @@
+# 独立测试项目。仅使用此文件，不与正式配置合并。
+services:
+  chronometria-test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CARGO_BUILD_JOBS: "2"
+    container_name: Chronometria-test
+    restart: "no"
+    stop_grace_period: 60s
+    user: "1000:10"
+    environment:
+      LIBRARIES: "Trial"
+    ports:
+      - "127.0.0.1:18768:18767"
+    volumes:
+      - type: bind
+        source: /volume1/docker/Chronometria-test/data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /volume4/Chronometria-test
+        target: /libraries
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [chronometria-test]
+networks:
+  chronometria-test:
+    name: chronometria_test_net

@@ -16,7 +16,8 @@ pub struct Library {
     pub publish: Mutex<()>,
     epoch: AtomicU64,
     watching: AtomicBool,
-    scan: Mutex<Snapshot>,
+    // Independent cursors allow two workspaces to page through different folders.
+    scans: Mutex<BTreeMap<String, Snapshot>>,
 }
 struct Snapshot {
     epoch: u64,
@@ -43,11 +44,7 @@ impl Library {
             publish: Mutex::new(()),
             epoch: AtomicU64::new(1),
             watching: AtomicBool::new(false),
-            scan: Mutex::new(Snapshot {
-                epoch: 0,
-                checked: Instant::now(),
-                revision: String::new(),
-            }),
+            scans: Mutex::new(BTreeMap::new()),
         })
     }
     pub fn invalidate(&self) {
@@ -65,22 +62,44 @@ impl Library {
         Ok(names)
     }
     pub fn page(&self, cursor: Cursor) -> Result<Page> {
-        let mut snapshot = self
-            .scan
+        let mut scans = self
+            .scans
             .lock()
             .map_err(|_| anyhow::anyhow!("index lock"))?;
         let mut db = open_db(&self.data.join("index.sqlite3"))?;
         let epoch = self.epoch.load(Ordering::Acquire);
+        let scope = Scope::new(&cursor.folder);
         match (&cursor.revision, &cursor.after) {
             (None, None) => {
-                let fresh = self.watching.load(Ordering::Relaxed)
-                    && snapshot.checked.elapsed() < Duration::from_secs(30);
-                if cursor.full || epoch != snapshot.epoch || !fresh {
-                    // A failed walk rolls back the entire generation, including pruning.
-                    let changed = reconcile(&mut db, &self.root, cursor.full)?;
-                    if changed || snapshot.revision.is_empty() {
-                        snapshot.revision = secret(16);
+                let root = if cursor.folder.is_empty() {
+                    self.root.try_clone()?
+                } else {
+                    storage::project(&self.root, &cursor.folder)?
+                };
+                let fresh = scans.get(&cursor.folder).is_some_and(|snapshot| {
+                    self.watching.load(Ordering::Relaxed)
+                        && snapshot.epoch == epoch
+                        && snapshot.checked.elapsed() < Duration::from_secs(30)
+                });
+                if cursor.full || !fresh {
+                    let changed = reconcile(&mut db, &root, &scope, cursor.full)?;
+                    // A whole-library update can alter any folder's pages. A
+                    // scoped update can only affect that folder and the whole.
+                    if changed {
+                        if cursor.folder.is_empty() {
+                            scans.clear();
+                        } else {
+                            scans.remove("");
+                            scans.remove(&cursor.folder);
+                        }
                     }
+                    let snapshot = scans
+                        .entry(cursor.folder.clone())
+                        .or_insert_with(|| Snapshot {
+                            epoch,
+                            checked: Instant::now(),
+                            revision: secret(16),
+                        });
                     snapshot.checked = Instant::now();
                     snapshot.epoch = epoch;
                 }
@@ -88,18 +107,23 @@ impl Library {
             (Some(r), Some(after)) => {
                 ensure!(
                     !cursor.full
-                        && !r.is_empty()
-                        && *r == snapshot.revision
+                        && scans.get(&cursor.folder).is_some_and(|s| *r == s.revision)
+                        && after.starts_with(&scope.prefix)
                         && storage::valid(after),
                     "snapshot expired"
                 );
             }
             _ => anyhow::bail!("incomplete cursor"),
         }
+        let snapshot = scans
+            .get(&cursor.folder)
+            .context("missing index snapshot")?;
         let mut stmt = db.prepare(
-            "SELECT path,hash,size,mtime FROM files WHERE path>? ORDER BY path LIMIT 513",
+            "SELECT path,hash,size,mtime FROM files
+             WHERE path > ?1 AND path < COALESCE(?2, x'FF') ORDER BY path LIMIT 513",
         )?;
-        let mut rows = stmt.query([cursor.after.as_deref().unwrap_or_default()])?;
+        let after = cursor.after.as_deref().unwrap_or(&scope.prefix);
+        let mut rows = stmt.query(params![after, scope.end])?;
         let mut entries = Vec::new();
         while let Some(row) = rows.next()? {
             let hash: String = row.get(1)?;
@@ -117,6 +141,7 @@ impl Library {
         entries.truncate(512);
         Ok(Page {
             revision: snapshot.revision.clone(),
+            folder: cursor.folder,
             entries,
             more,
         })
@@ -127,12 +152,15 @@ impl Library {
 pub struct Cursor {
     #[serde(default)]
     pub full: bool,
+    #[serde(default)]
+    pub folder: String,
     pub revision: Option<String>,
     pub after: Option<String>,
 }
 #[derive(Serialize)]
 pub struct Page {
     pub revision: String,
+    pub folder: String,
     pub entries: Vec<Entry>,
     pub more: bool,
 }
@@ -149,14 +177,38 @@ pub struct Item {
     pub dir: bool,
 }
 
-fn reconcile(db: &mut Connection, root: &File, full: bool) -> Result<bool> {
+// With SQLite BINARY collation, '/' is immediately followed by '0'. The
+// open interval excludes the folder itself, lookalike siblings and SQL
+// wildcard surprises. For the whole library a BLOB sorts after all TEXT.
+struct Scope {
+    prefix: String,
+    end: Option<String>,
+}
+impl Scope {
+    fn new(folder: &str) -> Self {
+        if folder.is_empty() {
+            Self {
+                prefix: String::new(),
+                end: None,
+            }
+        } else {
+            Self {
+                prefix: format!("{folder}/"),
+                end: Some(format!("{folder}0")),
+            }
+        }
+    }
+}
+
+fn reconcile(db: &mut Connection, root: &File, scope: &Scope, full: bool) -> Result<bool> {
     let tx = db.transaction()?;
     tx.execute_batch("CREATE TEMP TABLE seen(path TEXT PRIMARY KEY) WITHOUT ROWID;")?;
     let mut changed = false;
-    walk(&tx, root, "", full, &mut changed)?;
+    walk(&tx, root, &scope.prefix, full, &mut changed)?;
     changed |= tx.execute(
-        "DELETE FROM files WHERE path NOT IN (SELECT path FROM seen)",
-        [],
+        "DELETE FROM files WHERE path > ?1 AND path < COALESCE(?2, x'FF')
+         AND path NOT IN (SELECT path FROM seen)",
+        params![scope.prefix, scope.end],
     )? != 0;
     tx.execute_batch("DROP TABLE seen;")?;
     tx.commit()?;

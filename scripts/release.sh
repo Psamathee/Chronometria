@@ -7,7 +7,8 @@ if [[ $# -gt 1 || ! "$VERSION" =~ ^[0-9]+([.][0-9]+){1,2}$ ]]; then
     echo "Usage: ./scripts/release.sh [1.2.3]" >&2
     exit 2
 fi
-mkdir -p .build/ModuleCache release
+mkdir -p .build/ModuleCache .build/cache .build/config .build/security release
+swift_build=(swift build --disable-sandbox --cache-path "$PWD/.build/cache" --config-path "$PWD/.build/config" --security-path "$PWD/.build/security" -c release -debug-info-format none)
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
 WORK="$(mktemp -d "$PWD/.package.XXXXXX")"
@@ -22,8 +23,8 @@ OUT="$WORK/new"
 APP="$OUT/$NAME.app"
 PLIST="$APP/Contents/Info.plist"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swift build --disable-sandbox -c release --product Shilu -debug-info-format none
-bin=$(swift build --disable-sandbox -c release -debug-info-format none --show-bin-path)
+"${swift_build[@]}" --product Shilu
+bin=$("${swift_build[@]}" --show-bin-path)
 cp "$bin/Shilu" "$APP/Contents/MacOS/"
 cp Resources/Chronometria.icns "$APP/Contents/Resources/"
 cp Resources/Info.plist "$PLIST"

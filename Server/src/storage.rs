@@ -122,6 +122,14 @@ fn resolve_name(parent: &File, name: &str) -> Result<String> {
     Ok(found.unwrap_or_else(|| name.to_owned()))
 }
 
+pub fn project(root: &File, folder: &str) -> Result<File> {
+    ensure!(
+        valid(folder) && !folder.contains('/') && folder.nfc().eq(folder.chars()),
+        "expected a top-level folder"
+    );
+    child(root, &resolve_name(root, folder)?, true)
+}
+
 fn mkdir(parent: &File, name: &str) -> Result<()> {
     match at::mkdirat(parent, name, Mode::from_raw_mode(0o750)) {
         Ok(()) => {
@@ -137,9 +145,9 @@ fn mkdir(parent: &File, name: &str) -> Result<()> {
 }
 
 // Resolve each component relative to a pinned directory. Never follow a link.
-fn location(book: &Library, path: &str, create: bool) -> Result<(File, String)> {
+fn location(root: &File, path: &str, create: bool) -> Result<(File, String)> {
     ensure!(valid(path) && path.nfc().eq(path.chars()), "invalid path");
-    let mut dir = book.root.try_clone()?;
+    let mut dir = root.try_clone()?;
     let mut parts = path.split('/').peekable();
     while let Some(part) = parts.next() {
         let raw = resolve_name(&dir, part)?;
@@ -155,7 +163,7 @@ fn location(book: &Library, path: &str, create: bool) -> Result<(File, String)> 
 }
 
 pub fn download(book: &Library, path: &str, expected: &str) -> Result<File> {
-    let (dir, name) = location(book, path, false)?;
+    let (dir, name) = location(&book.root, path, false)?;
     let mut file = child(&dir, &name, false)?;
     let m = file.metadata()?;
     ensure!(
@@ -170,6 +178,7 @@ pub fn download(book: &Library, path: &str, expected: &str) -> Result<File> {
 
 #[derive(Clone)]
 pub struct Plan {
+    pub folder: Option<String>,
     pub path: String,
     pub hash: String,
     pub size: u64,
@@ -207,7 +216,20 @@ impl Drop for Stage {
 impl Stage {
     pub fn create(book: &Library, plan: Plan) -> Result<Self> {
         plan.validate()?;
-        let (dir, name) = location(book, &plan.path, true)?;
+        // Resolve the selected top-level folder without creating it. Only
+        // missing descendants of that folder can be created by this upload.
+        let create = plan.previous.is_none();
+        let (dir, name) = if let Some(folder) = &plan.folder {
+            let root = project(&book.root, folder)?;
+            let relative = plan
+                .path
+                .strip_prefix(folder)
+                .and_then(|s| s.strip_prefix('/'))
+                .context("upload outside selected folder")?;
+            location(&root, relative, create)?
+        } else {
+            location(&book.root, &plan.path, create)?
+        };
         let tmp = format!(".chrono-{}", secret(16));
         let file = File::from(at::openat(
             &dir,
@@ -248,7 +270,7 @@ impl Stage {
             .publish
             .lock()
             .map_err(|_| anyhow::anyhow!("write lock"))?;
-        let (dir, name) = location(book, &p.path, false)?;
+        let (dir, name) = location(&book.root, &p.path, false)?;
         let first = self.dir.metadata()?;
         let current = dir.metadata()?;
         ensure!(

@@ -3,7 +3,7 @@ use argon2::{
     Argon2, PasswordHasher, PasswordVerifier,
     password_hash::{PasswordHash, SaltString},
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 pub fn init(server: &Server) -> Result<()> {
@@ -28,29 +28,75 @@ pub fn configured(db: &Connection) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM admin)", [], |r| r.get(0))?)
 }
 
-pub fn bind(db: &Connection, root: &Path, name: &str) -> Result<String> {
+fn card(name: &str, id: &str) -> String {
+    format!("Chronometria 1\nLibrary: {name}\nID: {id}\n")
+}
+
+fn binding(db: Option<&Connection>, root: &Path, name: &str) -> Result<Option<String>> {
     let p = root.join(CARD);
-    let id: Option<String> = db
-        .query_row("SELECT id FROM books WHERE name=?", [name], |r| r.get(0))
-        .optional()?;
-    let card = |id: &str| format!("Chronometria 1\nLibrary: {name}\nID: {id}\n");
+    let id: Option<String> = match db {
+        Some(db) => db
+            .query_row("SELECT id FROM books WHERE name=?", [name], |r| r.get(0))
+            .optional()?,
+        None => None,
+    };
     if let Some(id) = id {
         ensure!(
             id.len() == 22
                 && id
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-                && read_small(&p)? == card(&id),
+                && read_small(&p).with_context(|| format!("cannot read {name}/{CARD}"))?
+                    == card(name, &id),
             "library identity mismatch: {name}"
         );
+        return Ok(Some(id));
+    }
+    match p.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+        Ok(_) => anyhow::bail!(
+            "项目库 {name} 已有未登记的 {CARD}。请核对 /data 挂载，或改用独立测试库。未覆盖原文件。"
+        ),
+    }
+}
+
+// Check every selected library before creating a setup token or registering any
+// new library. Never import credentials or identity files from another service.
+pub fn preflight(state: &Path, root: &Path, names: &[&str]) -> Result<()> {
+    let path = state.join("accounts.sqlite3");
+    ensure!(
+        !state.join("account.json").try_exists()?,
+        "检测到旧版 account.json。请为 v2 服务使用独立的 /data 和项目库。"
+    );
+    let db = if path.try_exists()? {
+        ensure!(
+            path.symlink_metadata()?.is_file(),
+            "invalid accounts.sqlite3"
+        );
+        Some(Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?)
+    } else {
+        ensure!(
+            !state.join("Setup.txt").try_exists()?,
+            "检测到没有对应账号库的 Setup.txt，请核对 /data 挂载。"
+        );
+        None
+    };
+    for name in names {
+        binding(db.as_ref(), &root.join(name), name)?;
+    }
+    Ok(())
+}
+
+pub fn bind(db: &Connection, root: &Path, name: &str) -> Result<String> {
+    if let Some(id) = binding(Some(db), root, name)? {
         return Ok(id);
     }
-    ensure!(
-        p.symlink_metadata().is_err(),
-        "unexpected Chronometria.txt in {name}, refusing overwrite"
-    );
     let id = secret(16);
-    write_new(&p, &card(&id))?;
+    write_new(&root.join(CARD), &card(name, &id))?;
     db.execute("INSERT INTO books VALUES(?,?)", params![id, name])?;
     Ok(id)
 }

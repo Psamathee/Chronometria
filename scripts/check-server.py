@@ -54,7 +54,10 @@ def start(root, data):
             if process.poll() is not None:
                 raise RuntimeError("server startup failed")
             try:
-                if call(port, "GET", "/health")[1] == b"ok":
+                headers, body = call(port, "GET", "/health")
+                assert headers["X-Chrono-Protocol"] == "2"
+                assert headers["X-Chrono-Version"]
+                if body == b"ok":
                     return process, port
             except ConnectionRefusedError:
                 time.sleep(.05)
@@ -100,13 +103,17 @@ def exercise(root, data):
         auth = {"Authorization": "Bearer " + grant["token"]}
         call(port, "GET", "/v2/folders", status=401)
         assert json.loads(call(port, "GET", "/v2/folders", headers=auth)[1]) == ["文档"]
+        scope = {"folder": "文档", "full": True}
+        empty = json.loads(call(port, "POST", "/v2/index", scope, auth)[1])
+        assert empty["folder"] == "文档" and empty["entries"] == []
         name = "文档/报告 + A&B#1.txt"
         file = root / "A" / name
         path_headers = {**auth, "X-Chrono-Path": base64.b64encode(name.encode()).decode()}
 
         def upload(content, previous=None, expected=204):
             precondition = {"If-Match": f'"{previous}"'} if previous else {"If-None-Match": "*"}
-            meta = {"X-Chrono-SHA256": sha(content), "X-Chrono-Size": str(len(content)),
+            meta = {"X-Chrono-Folder": base64.b64encode(scope["folder"].encode()).decode(),
+                    "X-Chrono-SHA256": sha(content), "X-Chrono-Size": str(len(content)),
                     "X-Chrono-Mtime": "1798000000123456789"}
             call(port, "PUT", "/v2/file", content, {**path_headers, **precondition, **meta}, expected)
 
@@ -121,6 +128,12 @@ def exercise(root, data):
         index = json.loads(call(port, "POST", "/v2/index", {"full": True}, auth)[1])
         assert [x["path"] for x in index["entries"]] == ["文档", name]
         assert index["entries"][1]["file"]["hash"] == sha(b"changed")
+        sibling = root / "A" / "文档0"
+        sibling.mkdir()
+        (sibling / "other.txt").write_bytes(b"outside")
+        partial = json.loads(call(port, "POST", "/v2/index", scope, auth)[1])
+        assert partial["folder"] == scope["folder"] and partial["entries"] == index["entries"][1:]
+        call(port, "POST", "/v2/index", {"folder": "missing"}, auth, 409)
         download = {**path_headers, "If-Match": f'"{sha(b"changed")}"'}
         assert call(port, "GET", "/v2/file", headers=download)[1] == b"changed"
         assert not (root / "冬夏" / name).exists()

@@ -122,6 +122,7 @@ fn identity_mismatch() -> Result<()> {
 
 fn plan(path: &str, text: &str, previous: Option<&str>) -> Plan {
     Plan {
+        folder: None,
         path: path.into(),
         hash: digest(text),
         size: text.len() as u64,
@@ -194,6 +195,7 @@ fn pagination_and_pruning() -> Result<()> {
     assert_eq!(a.entries.len(), 512);
     let next = || Cursor {
         full: false,
+        folder: String::new(),
         revision: Some(a.revision.clone()),
         after: Some(a.entries[511].path.clone()),
     };
@@ -439,5 +441,218 @@ async fn streamed_http_interruption_and_recovery() -> Result<()> {
     let data = http_stream(&s, &get, &[], false).await?;
     assert!(data.starts_with(b"HTTP/1.1 200 "));
     assert!(data.ends_with(&payload));
+    Ok(())
+}
+
+#[test]
+fn preflight_rejects_old_state_before_initialization() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("root");
+    let state = tmp.path().join("state");
+    fs::create_dir_all(root.join("Fresh"))?;
+    fs::create_dir_all(root.join("Old"))?;
+    fs::create_dir_all(&state)?;
+    let old = root.join("Old").join(CARD);
+    fs::write(&old, "old identity")?;
+    assert!(Server::start(&root, &state, "Fresh,Old").is_err());
+    assert_eq!(fs::read_dir(&state)?.count(), 0);
+    assert!(!root.join("Fresh").join(CARD).exists());
+    assert_eq!(fs::read_to_string(old)?, "old identity");
+    for filename in ["account.json", "Setup.txt"] {
+        let marker = state.join(filename);
+        fs::write(&marker, "preserve")?;
+        assert!(Server::start(&root, &state, "Fresh").is_err());
+        assert_eq!(fs::read_dir(&state)?.count(), 1);
+        assert_eq!(fs::read_to_string(&marker)?, "preserve");
+        assert!(!root.join("Fresh").join(CARD).exists());
+        fs::remove_file(marker)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn check_registered_libraries_before_adding_another() -> Result<()> {
+    let (tmp, server, _) = fixture()?;
+    let root = tmp.path().join("root");
+    fs::write(root.join("A").join(CARD), "changed identity")?;
+    assert!(Server::start(&root, &server.state, "other,A").is_err());
+    assert!(!root.join("other").join(CARD).exists());
+    assert_eq!(
+        server
+            .db()?
+            .query_row("SELECT count(*) FROM books", [], |r| r.get::<_, i64>(0))?,
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn health_reports_protocol_without_credentials() -> Result<()> {
+    let (_tmp, server, _) = fixture()?;
+    let response = router(server)
+        .oneshot(Request::get("/health").body(Body::empty())?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-chrono-protocol"], "2");
+    assert_eq!(
+        response.headers()["x-chrono-version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(to_bytes(response.into_body(), 16).await?.as_ref(), b"ok");
+    Ok(())
+}
+
+#[test]
+fn scoped_index_limits_walk_pruning_and_cursors() -> Result<()> {
+    let (tmp, server, id) = fixture()?;
+    let lib = &server.books[&id];
+    let root = tmp.path().join("root/A");
+    let selected = "报告_%";
+    let sibling = "报告_%0";
+    for name in [selected, sibling, "报告AB"] {
+        fs::create_dir(root.join(name))?;
+        fs::write(root.join(name).join("说明"), name)?;
+    }
+    let scope = |name: &str| Cursor {
+        folder: name.into(),
+        ..Default::default()
+    };
+    let first = lib.page(scope(selected))?;
+    assert_eq!(first.entries.len(), 1);
+    assert_eq!(first.entries[0].path, "报告_%/说明");
+    let db = open_db(&lib.data.join("index.sqlite3"))?;
+    let indexed = || db.query_row("SELECT count(*) FROM files", [], |row| row.get::<_, i64>(0));
+    assert_eq!(indexed()?, 1, "did not walk the rest of the library");
+    let all = lib.page(Cursor::default())?;
+    assert_eq!(all.entries.len(), 6);
+    let a = lib.page(scope(selected))?;
+    let b = lib.page(scope(sibling))?;
+    let next = |name: &str, page: &index::Page| Cursor {
+        revision: Some(page.revision.clone()),
+        after: Some(page.entries[0].path.clone()),
+        ..scope(name)
+    };
+    assert!(lib.page(next(selected, &a)).is_ok());
+    assert!(lib.page(next(selected, &b)).is_err());
+    assert!(
+        lib.page(Cursor {
+            after: Some("报告_%0/说明".into()),
+            ..next(selected, &a)
+        })
+        .is_err()
+    );
+    fs::remove_file(root.join(selected).join("说明"))?;
+    lib.invalidate();
+    let empty = lib.page(scope(selected))?;
+    assert!(empty.entries.is_empty());
+    assert_eq!(empty.folder, selected);
+    assert_eq!(indexed()?, 5, "only the selected subtree should be pruned");
+    assert!(lib.page(next(selected, &a)).is_err());
+    assert!(lib.page(next("", &all)).is_err());
+    assert!(lib.page(next(sibling, &b)).is_ok());
+    assert_eq!(
+        lib.page(scope(sibling))?.entries[0].file.hash,
+        digest(sibling)
+    );
+    assert_eq!(lib.page(Cursor::default())?.entries.len(), 5);
+    Ok(())
+}
+
+#[test]
+fn scoped_index_requires_an_existing_top_level_directory() -> Result<()> {
+    let (tmp, server, id) = fixture()?;
+    let lib = &server.books[&id];
+    let root = tmp.path().join("root/A");
+    fs::create_dir_all(root.join("dir/child"))?;
+    symlink(root.join("dir"), root.join("link"))?;
+    fs::write(root.join("file"), "content")?;
+    for name in [
+        "dir/child",
+        "../dir",
+        ".",
+        "absent",
+        "file",
+        "link",
+        "DIR",
+        CARD,
+    ] {
+        assert!(
+            lib.page(Cursor {
+                folder: name.into(),
+                ..Default::default()
+            })
+            .is_err(),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        lib.page(Cursor {
+            folder: "dir".into(),
+            ..Default::default()
+        })?
+        .entries
+        .len(),
+        1
+    );
+    fs::remove_dir_all(root.join("dir"))?;
+    assert!(
+        lib.page(Cursor {
+            folder: "dir".into(),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_upload_never_recreates_or_crosses_its_root() -> Result<()> {
+    let (tmp, s, id) = fixture()?;
+    let root = tmp.path().join("root/A");
+    let folder = "材料";
+    let grant = account::redeem(
+        &s,
+        account::Pair {
+            device: "Mac".into(),
+            invite: account::invite(&s, &id)?,
+        },
+    )?;
+    let app = router(s);
+    let auth = format!("Bearer {}", grant.token);
+    let put = |name: &str| {
+        Request::put("/v2/file")
+            .header("authorization", &auth)
+            .header("x-chrono-path", STANDARD.encode(name))
+            .header("x-chrono-folder", STANDARD.encode(folder))
+            .header("if-none-match", "*")
+            .header("x-chrono-sha256", digest("ok"))
+            .header("x-chrono-size", "2")
+            .header("x-chrono-mtime", "0")
+            .body(Body::from("ok"))
+    };
+    let name = "材料/子目录/说明";
+    assert_eq!(
+        app.clone().oneshot(put(name)?).await?.status(),
+        StatusCode::CONFLICT
+    );
+    assert!(!root.join(folder).exists());
+    fs::create_dir(root.join(folder))?;
+    assert_eq!(
+        app.clone().oneshot(put("材料2/说明")?).await?.status(),
+        StatusCode::CONFLICT
+    );
+    assert!(!root.join("材料2").exists());
+    assert_eq!(
+        app.clone().oneshot(put(name)?).await?.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(fs::read(root.join(name))?, b"ok");
+    let req = Request::post("/v2/index")
+        .header("authorization", &auth)
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"folder":folder,"full":true}).to_string()))?;
+    let page = json_body(app.oneshot(req).await?).await?;
+    assert_eq!(page["folder"], folder);
+    assert_eq!(page["entries"][1]["path"], name);
     Ok(())
 }

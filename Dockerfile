@@ -1,6 +1,7 @@
 FROM rust:1-alpine AS builder
 RUN apk add --no-cache build-base binutils
 WORKDIR /src
+ARG CARGO_BUILD_JOBS
 COPY Server/Cargo.toml Server/Cargo.lock ./
 COPY Server/src ./src
 

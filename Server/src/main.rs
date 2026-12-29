@@ -97,8 +97,9 @@ impl Server {
             parent.is_dir() && !state.starts_with(&parent) && !parent.starts_with(&state),
             "separate /libraries and /data"
         );
+        let libraries: Vec<_> = selection.split(',').map(str::trim).collect();
         let mut names = HashSet::new();
-        for name in selection.split(',').map(str::trim) {
+        for &name in &libraries {
             ensure!(
                 storage::valid(name)
                     && !name.contains('/')
@@ -111,6 +112,7 @@ impl Server {
                 "expected a real library directory"
             );
         }
+        account::preflight(&state, &parent, &libraries)?;
         let mut server = Server {
             state,
             books: BTreeMap::new(),
@@ -121,7 +123,7 @@ impl Server {
         };
         account::init(&server)?;
         let db = server.db()?;
-        for name in selection.split(',').map(str::trim) {
+        for name in libraries {
             let path = parent.join(name);
             let id = account::bind(&db, &path, name)?;
             let data = server.state.join("libraries").join(&id);
@@ -148,7 +150,18 @@ impl Server {
 fn router(server: Shared) -> Router {
     Router::new()
         .route("/", get(web::home).post(web::submit))
-        .route("/health", get(|| async { "ok" }))
+        .route(
+            "/health",
+            get(|| async {
+                (
+                    [
+                        ("x-chrono-protocol", "2"),
+                        ("x-chrono-version", env!("CARGO_PKG_VERSION")),
+                    ],
+                    "ok",
+                )
+            }),
+        )
         .route("/v2/pair", post(api::pair))
         .route("/v2/folders", get(api::folders))
         .route("/v2/index", post(api::index))

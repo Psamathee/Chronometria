@@ -1,4 +1,4 @@
-# 时录 · Chronometria 1.0
+# 时录 · Chronometria 1.0.2
 
 Mac 上整理资料，NAS 上保存档案。时录提供本地浏览、文件标注、版本整理、两端比较和手动同步。新建工作区默认关闭自动改名。上传或下载只处理明确勾选的条目，某端缺少文件不会触发另一端删除。
 
@@ -16,13 +16,14 @@ Mac 上整理资料，NAS 上保存档案。时录提供本地浏览、文件标
 | Finder 挂载目录 | 在 Mac 和已挂载的 NAS 目录之间手动同步 | 在 Finder 按 ⌘K 连接共享，再选对应目录 |
 | 时录服务端 | 用独立域名访问 NAS 中的一个项目库 | HTTPS 地址和一次性配对码 |
 
-两端文件夹应指向同一层级。工作区之间不得相互嵌套，也不要把应用数据目录放进工作区。网络工作区可选择整个已授权项目库或其中一个一级目录。子目录选择只限制当前工作区的同步范围，设备的授权边界仍是整座项目库。
+两端文件夹应指向同一层级。工作区之间不得相互嵌套，也不要把应用数据目录放进工作区。网络工作区可选择整个已授权项目库或其中一个一级目录。选择一级目录后，服务端只遍历、校验和分页返回该目录下的内容。不同一级目录可以分别比较。设备仍获授权访问整座项目库，若要隔离设备的访问权限，请建立独立项目库。
 
 ### 日常使用
 
 - 文件夹第一层作为项目。中栏可按分类、路径标签、手工标签、星标、关键词和两端差异筛选。右栏可预览、编辑标注或切换版本。标注只保存在本机。
-- ⌘R 刷新当前项目或全部本地文件。点击工作区的双箭头比较两端。可在齿轮菜单中选择「重新校验全部内容」，跳过指纹缓存。
-- 同步计划可选上传或下载。单端新增或单端修改按方向推荐。双方均修改、缺少共同基线和本地已移走的项目默认跳过。文件和目录类型冲突需要先手动整理。筛选只改变显示范围，确认前请核对已选总数。
+- ⌘R 刷新当前项目或全部本地文件。点击工作区的双箭头比较两端。可在齿轮菜单中选择「重新校验全部内容」，跳过指纹缓存。普通扫描还会检查设备号、文件编号、大小、修改时间和状态变更时间。两端在线比较确认某路径都已消失后，会清除该路径的共同基线。
+- 同步计划可选上传或下载。单端新增或单端修改按方向推荐。双方均修改、缺少共同基线和本地已移走的项目默认跳过。同名文件和目录发生冲突时，该路径和全部子项都会暂停传输。已选大小按当前方向的源文件计算。筛选只改变显示范围，确认前请核对已选总数。
+- 单独勾选深层文件时，时录会补齐缺少的父目录，已完成数量只计入勾选项。若所选 NAS 一级目录已被移走，时录会停止传输。请先检查挂载或重新选择工作区。
 - 文件移动、改名和移到废纸篓只影响本地。自动版本整理会实际更改文件名，启用后按日期及同日 V 序号整理。依赖固定路径的文件请保持关闭。
 - PDF 使用 PDFKit，其他文档可用 Quick Look。WPS、ET、DPS 的转换及部分预览需要单独安装 LibreOffice。请在清空废纸篓前核查转换结果。
 - 单文件同步上限为 32 GiB。HTTPS 上传和下载均需为临时副本预留 Mac 磁盘空间。通过 SHA-256 校验后提交，目标已变化时停止替换。一个批次中已经成功写入的文件不会因后续失败自动回滚。
@@ -31,6 +32,21 @@ Mac 上整理资料，NAS 上保存档案。时录提供本地浏览、文件标
 ## NAS 部署
 
 服务端使用 Rust、Axum、Tokio 和 SQLite。Docker 支持 Linux ARM64 和 AMD64。建议在独立的测试库上完成一次上传、下载、冲突和恢复演练，再放入正式资料。
+
+### 绿联 NAS 独立试跑
+
+本地打包的 NAS 压缩包另附 `compose.ugreen.yaml`，单独使用这一个文件。它从包内源码构建，限制为两个编译任务，使用独立的容器名、网络和回环端口 18768，重启 NAS 后不会自动运行。
+
+先解压到独立目录，例如 `/volume1/docker/Chronometria-test/build`。另建两个空目录 `/volume1/docker/Chronometria-test/data` 和 `/volume4/Chronometria-test/Trial`。核对卷号、挂载路径和运行用户 `1000:10` 的读写权限。在绿联 Docker 新建名为 `chronometria-test` 的项目，选择解压目录和这份配置，或在解压目录执行以下命令。
+
+```sh
+docker compose -p chronometria-test -f compose.ugreen.yaml config
+docker compose -p chronometria-test -f compose.ugreen.yaml up -d --build
+docker compose -p chronometria-test -f compose.ugreen.yaml logs --tail=30
+curl -i http://127.0.0.1:18768/health
+```
+
+检查响应正文为 `ok`、协议为 `2` 且版本与包内 VERSION 一致。需要测试配对时，用独立的 HTTPS 测试域名反代至宿主机的 18768 端口，或让桥接反代加入 `chronometria_test_net` 后访问 `http://chronometria-test:18767`。只使用试跑目录下的 Setup.txt。结束时执行 `docker compose -p chronometria-test -f compose.ugreen.yaml down`，保留测试数据。下面各节是正式部署示例，路径和端口需另行核对。
 
 ### 1. 准备目录
 
@@ -67,13 +83,13 @@ docker compose logs --tail=30
 curl -fsS http://127.0.0.1:18767/health
 ```
 
-健康检查应返回 `ok`。容器以普通用户运行，根文件系统只读。若 NAS 修改了实际挂载点或权限，请先停服务检查配置。
+健康检查应返回 `ok`，响应头包含 `X-Chrono-Protocol: 2` 和 `X-Chrono-Version`。可用 `curl -i http://127.0.0.1:18767/health` 检查。配对前，客户端会检查 HTTPS 地址下的 `/health`。若返回「未配对」或没有协议标记，请检查镜像及反向代理，客户端不会发送一次性配对码。容器以普通用户运行，根文件系统只读。若 NAS 修改了实际挂载点或权限，请先停服务检查配置。
 
 ### 3. 配置 HTTPS
 
 参考 [nginx.conf.example](nginx.conf.example) 设置独立域名和受 Mac 信任的 TLS 证书。把整站转发到容器。宿主机只在 `127.0.0.1:18767` 发布明文 HTTP，公网只开放 HTTPS。不要直接把容器的端口暴露给公网。
 
-同机桥接网络上的 Nginx 容器可加入 `chronometria_net`，使用 `http://chronometria:18767` 作为上游。保留原始请求方法、Authorization、If-Match、If-None-Match 和 X-Chrono-* 请求头。关闭上传和下载缓冲，保持大文件请求体限制和较长超时。
+同机桥接网络上的 Nginx 容器可加入 `chronometria_net`，使用 `http://chronometria:18767` 作为上游。保留原始请求方法、Authorization、If-Match、If-None-Match 和所有 `X-Chrono-*` 请求头，尤其是子目录上传用的 `X-Chrono-Folder`。关闭上传和下载缓冲，保持大文件请求体限制和较长超时。
 
 管理页使用 Secure Cookie，请从 HTTPS 地址完成注册和登录。
 
@@ -99,11 +115,11 @@ docker exec Chronometria /chronometria revoke DEVICE_ID
 - 服务器被覆盖的旧文件保存在 `/data/libraries/<ID>/Versions/`。客户端设置和本地旧版本保存在 `~/Library/Application Support/Chronometria/`，其中 `Pairs/<标识>/Local/Versions/` 保存本地旧文件，`NAS/Versions/` 保存 Finder 挂载模式下的目标旧文件。旧版本不会自动清理。
 - 备份时先停止服务，再将整个 `data` 和对应的各个项目库一起做快照或复制，保留库身份文件及 SQLite 相关文件。恢复前先在独立位置核对。历史版本不能替代独立备份。
 - 升级镜像前先做备份。用 GHCR 时修改镜像标签，再执行 `docker compose pull` 和 `docker compose up -d`。本地构建时重新运行构建命令后重建容器。
-- 1.0 使用独立的 Mac 应用标识和数据目录，以及全新的 v2 协议。请为首次部署准备空白的服务端状态目录，保留项目资料。若已有同名身份文件，请先在独立位置核实、备份，避免覆盖。
+- 本版只使用 v2 协议，不导入旧服务账号或身份文件。启动前检查所有已选库，若发现旧版 `account.json`、孤立的 `Setup.txt` 或身份不匹配，将在生成初始化码和登记新库之前停止。请为首次部署准备空白的服务端状态目录，保留项目资料。若已有同名身份文件，请先在独立位置核实、备份，避免覆盖。
 
 ## 开发与测试
 
-Swift 客户端需要支持 Swift Testing 的 Swift 6 工具链。客户端构建与服务端构建相互独立。
+Swift 客户端采用 Swift 6 语言模式，需要支持 Swift Testing 的 Swift 6 工具链。客户端构建与服务端构建相互独立。
 
 ```sh
 swift test
@@ -127,7 +143,7 @@ GitHub Actions 在测试通过后，仅从 main 分支构建并发布双架构�
 
 ## English
 
-Chronometria combines a native SwiftUI macOS client with a Rust NAS service. Local browsing and Finder-mounted folders work without the service. For remote sync, deploy the matching 1.0 components together.
+Chronometria combines a native SwiftUI macOS client with a Rust NAS service. Local browsing and Finder-mounted folders work without the service. For remote sync, deploy the matching 1.0.2 components together. The client checks for an HTTP 200 response containing `ok` and `X-Chrono-Protocol: 2` at `/health` before sending an invitation. Use fresh state and separate library directories when testing alongside an older installation.
 
 1. Prepare a dedicated state directory and a parent folder containing the libraries. Edit the bind mounts, UID/GID, and the comma-separated `LIBRARIES` list in [compose.yaml](compose.yaml).
 2. Build from source with `docker compose -f compose.yaml -f compose.build.yaml up -d --build`. For an already published GHCR image, use `docker compose up -d` instead. Check `/health`.
@@ -135,4 +151,4 @@ Chronometria combines a native SwiftUI macOS client with a Rust NAS service. Loc
 4. Generate a single-use, ten-minute invitation for one library in the web dashboard. Enter the HTTPS origin, device name and invitation in the Mac app. The device token is stored in Keychain. Revoke unused devices from the dashboard.
 5. Review differences before sending files. Synchronization never propagates deletions. Changes are checked with SHA-256 and replacements are backed up. The single-file limit is 32 GiB. Back up the complete state and libraries together while the service is stopped.
 
-The Rust service uses per-library SQLite indexes, filesystem change notifications and paginated results. Run `swift test` and `./scripts/release.sh` for the Mac app. Run `cargo test --locked` in `Server` for the service.
+The Rust service uses per-library SQLite indexes, filesystem change notifications and paginated results. Selecting a top-level folder restricts the scan and transfer to its descendants. The device still has access to the whole library. If the selected folder disappears, uploads stop. Keep all `X-Chrono-*` headers intact at the reverse proxy. Run `swift test` and `./scripts/release.sh` for the Mac app. Run `cargo test --locked` in `Server` for the service.
