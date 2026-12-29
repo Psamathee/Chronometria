@@ -106,6 +106,7 @@ def exercise(root, data):
         scope = {"folder": "文档", "full": True}
         empty = json.loads(call(port, "POST", "/v2/index", scope, auth)[1])
         assert empty["folder"] == "文档" and empty["entries"] == []
+        assert empty["can_remove"] is True
         name = "文档/报告 + A&B#1.txt"
         file = root / "A" / name
         path_headers = {**auth, "X-Chrono-Path": base64.b64encode(name.encode()).decode()}
@@ -137,6 +138,17 @@ def exercise(root, data):
         download = {**path_headers, "If-Match": f'"{sha(b"changed")}"'}
         assert call(port, "GET", "/v2/file", headers=download)[1] == b"changed"
         assert not (root / "冬夏" / name).exists()
+        scoped = {**download, "X-Chrono-Folder": base64.b64encode("文档".encode()).decode()}
+        call(port, "POST", "/v2/absent", headers=path_headers, status=409)
+        call(port, "DELETE", "/v2/file", headers=path_headers, status=428)
+        call(port, "DELETE", "/v2/file", headers={**scoped, "If-Match": f'"{sha(first)}"'}, status=409)
+        assert file.read_bytes() == b"changed"
+        call(port, "DELETE", "/v2/file", headers=scoped, status=204)
+        assert not file.exists()
+        call(port, "POST", "/v2/absent", headers=path_headers, status=204)
+        assert any(p.read_bytes() == b"changed" for p in data.glob("libraries/*/Versions/*/" + name))
+        assert json.loads(call(port, "POST", "/v2/index", scope, auth)[1])["entries"] == []
+        upload(b"changed")
     finally:
         stop(proc)
 
@@ -146,6 +158,7 @@ def exercise(root, data):
         assert not (data / "Setup.txt").exists()
         call(port, "POST", "/", dict(action="revoke", id=grant["id"], csrf=csrf), cookies, 303)
         call(port, "GET", "/v2/folders", headers=auth, status=401)
+        call(port, "DELETE", "/v2/file", headers=scoped, status=401)
         assert file.read_bytes() == b"changed"
     finally:
         stop(proc)
@@ -158,5 +171,5 @@ if __name__ == "__main__":
         (root / "冬夏").mkdir()
         (root / "冬夏" / "other.txt").write_text("out of scope")
         exercise(root, Path(temp) / "data")
-        print("PASS: setup, pairing, conditional transfers, versions, isolation, restart, revocation")
+        print("PASS: setup, pairing, conditional transfers and deletion, versions, isolation, restart, revocation")
 

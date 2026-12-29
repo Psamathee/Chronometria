@@ -140,14 +140,61 @@ pub async fn download(State(s): State<Shared>, h: HeaderMap) -> Http<Response> {
     )
         .into_response())
 }
+fn workspace(h: &HeaderMap) -> Http<Option<String>> {
+    h.contains_key("x-chrono-folder")
+        .then(|| path(h, "x-chrono-folder"))
+        .transpose()
+}
+
+pub async fn absent(State(s): State<Shared>, h: HeaderMap) -> Http<Status> {
+    let lib = resolve(&s, &h).await?;
+    let path = path(&h, "x-chrono-path")?;
+    let folder = workspace(&h)?;
+    let guard = permit(&s.scans)?;
+    worker(Status::CONFLICT, move || {
+        let _guard = guard;
+        storage::require_absent(&lib, &path, folder.as_deref())
+    })
+    .await?;
+    Ok(Status::NO_CONTENT)
+}
+
+pub async fn remove(State(s): State<Shared>, h: HeaderMap) -> Http<Status> {
+    let lib = resolve(&s, &h).await?;
+    let device = token(&h)?;
+    let path = path(&h, "x-chrono-path")?;
+    let folder = workspace(&h)?;
+    let hash = if !h.contains_key(header::IF_NONE_MATCH)
+        && header(&h, "if-match").ok() == Some("\"folder\"")
+    {
+        "folder".to_string()
+    } else {
+        previous(&h)?.ok_or(Status::PRECONDITION_REQUIRED)?
+    };
+    let guard = permit(&s.transfers)?;
+    let removed = worker(Status::CONFLICT, move || {
+        let _guard = guard;
+        storage::remove_item(&lib, &path, folder.as_deref(), &hash, || {
+            ensure!(
+                Arc::ptr_eq(&lib, &account::authorized(&s, &device)?),
+                "revoked"
+            );
+            Ok(())
+        })
+    })
+    .await?;
+    Ok(if removed {
+        Status::NO_CONTENT
+    } else {
+        Status::OK
+    })
+}
+
 pub async fn upload(State(s): State<Shared>, h: HeaderMap, body: Body) -> Http<Status> {
     let lib = resolve(&s, &h).await?;
     let device = token(&h)?;
     let plan = storage::Plan {
-        folder: h
-            .contains_key("x-chrono-folder")
-            .then(|| path(&h, "x-chrono-folder"))
-            .transpose()?,
+        folder: workspace(&h)?,
         path: path(&h, "x-chrono-path")?,
         previous: previous(&h)?,
         hash: header(&h, "x-chrono-sha256")?.to_owned(),

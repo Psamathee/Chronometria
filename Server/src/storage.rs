@@ -176,6 +176,132 @@ pub fn download(book: &Library, path: &str, expected: &str) -> Result<File> {
     Ok(file)
 }
 
+// Replacements and removals share the same verified, durable version store.
+fn save_version(
+    book: &Library,
+    dir: &File,
+    name: &str,
+    path: &str,
+    expected: &str,
+) -> Result<fs::Metadata> {
+    let mut old = child(dir, name, false)?;
+    let before = old.metadata()?;
+    ensure!(
+        before.len() <= LIMIT && is_hash(expected),
+        "invalid prior version"
+    );
+    let backup = book
+        .data
+        .join("Versions")
+        .join(format!("{}-{}", now(), secret(12)))
+        .join(path);
+    let parent = backup.parent().context("backup path")?;
+    fs::create_dir_all(parent)?;
+    let mut out = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&backup)?;
+    let save = (|| -> Result<()> {
+        ensure!(sha(&mut old, Some(&mut out))? == expected, "target changed");
+        ensure!(
+            stamp(&before) == stamp(&old.metadata()?),
+            "changed during backup"
+        );
+        out.sync_all()?;
+        File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = save {
+        let _ = fs::remove_file(&backup);
+        return Err(err);
+    }
+    Ok(before)
+}
+
+fn scoped_path<'a>(path: &'a str, folder: Option<&str>) -> Result<&'a str> {
+    ensure!(valid(path) && path.nfc().eq(path.chars()), "invalid path");
+    match folder {
+        Some(name) => {
+            ensure!(valid(name) && !name.contains('/'), "invalid scope");
+            path.strip_prefix(name)
+                .and_then(|s| s.strip_prefix('/'))
+                .context("outside selected workspace")
+        }
+        None => Ok(path),
+    }
+}
+
+// A cached index cannot authorize removing a Mac file. Look at the live
+// library, including non-indexed entries such as symlinks and hard links.
+pub fn require_absent(book: &Library, path: &str, folder: Option<&str>) -> Result<()> {
+    let relative = scoped_path(path, folder)?;
+    let mut dir = match folder {
+        Some(name) => project(&book.root, name)?,
+        None => book.root.try_clone()?,
+    };
+    let mut parts = relative.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let name = resolve_name(&dir, part)?;
+        match at::statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(e) => return Err(e.into()),
+            Ok(_) => ensure!(parts.peek().is_some(), "source now exists"),
+        }
+        dir = child(&dir, &name, true)?;
+    }
+    anyhow::bail!("empty path")
+}
+
+pub fn remove_item(
+    book: &Library,
+    path: &str,
+    folder: Option<&str>,
+    expected: &str,
+    authorize: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    scoped_path(path, folder)?;
+    let _lock = book
+        .publish
+        .lock()
+        .map_err(|_| anyhow::anyhow!("write lock"))?;
+    let (dir, name) = location(&book.root, path, false)?;
+    let directory = expected == "folder";
+    let before = if directory {
+        child(&dir, &name, true)?.metadata()?
+    } else {
+        save_version(book, &dir, &name, path, expected)?
+    };
+    // The backup may have taken minutes. Check both the device and the live
+    // parent again, without following links or recursively deleting anything.
+    authorize()?;
+    let (current, raw) = location(&book.root, path, false)?;
+    let first = dir.metadata()?;
+    let last = current.metadata()?;
+    ensure!(
+        first.dev() == last.dev()
+            && first.ino() == last.ino()
+            && raw == name
+            && stamp(&before) == stamp(&child(&current, &raw, directory)?.metadata()?),
+        "target changed before removal"
+    );
+    let flags = if directory {
+        AtFlags::REMOVEDIR
+    } else {
+        AtFlags::empty()
+    };
+    match at::unlinkat(&current, raw.as_str(), flags) {
+        Err(rustix::io::Errno::NOTEMPTY | rustix::io::Errno::EXIST) if directory => {
+            return Ok(false);
+        }
+        Err(e) => return Err(e.into()),
+        Ok(()) => {}
+    }
+    book.invalidate();
+    current.sync_all()?;
+    Ok(true)
+}
+
 #[derive(Clone)]
 pub struct Plan {
     pub folder: Option<String>,
@@ -291,27 +417,7 @@ impl Stage {
         if p.hash == "folder" {
             mkdir(&dir, target)?;
         } else if let Some(previous) = &p.previous {
-            let mut old = child(&dir, target, false)?;
-            let before = old.metadata()?;
-            ensure!(before.len() <= LIMIT, "old version too large");
-            let backup = book
-                .data
-                .join("Versions")
-                .join(format!("{}-{}", now(), secret(12)))
-                .join(&p.path);
-            fs::create_dir_all(backup.parent().context("backup path")?)?;
-            let mut out = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&backup)?;
-            let check = sha(&mut old, Some(&mut out));
-            if check.as_ref().ok() != Some(previous) {
-                let _ = fs::remove_file(&backup);
-                anyhow::bail!("target changed or backup failed")
-            }
-            out.sync_all()?;
-            File::open(backup.parent().unwrap())?.sync_all()?;
+            let before = save_version(book, &dir, target, &p.path, previous)?;
             self.file
                 .set_permissions(fs::Permissions::from_mode(before.mode() & 0o777))?;
             self.file.sync_all()?;

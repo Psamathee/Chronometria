@@ -165,7 +165,11 @@ fn router(server: Shared) -> Router {
         .route("/v2/pair", post(api::pair))
         .route("/v2/folders", get(api::folders))
         .route("/v2/index", post(api::index))
-        .route("/v2/file", get(api::download).put(api::upload))
+        .route("/v2/absent", post(api::absent))
+        .route(
+            "/v2/file",
+            get(api::download).put(api::upload).delete(api::remove),
+        )
         .layer(DefaultBodyLimit::max(16384))
         .layer(axum::middleware::from_fn(web::headers))
         .with_state(server)

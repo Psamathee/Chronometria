@@ -656,3 +656,131 @@ async fn scoped_upload_never_recreates_or_crosses_its_root() -> Result<()> {
     assert_eq!(page["entries"][1]["path"], name);
     Ok(())
 }
+
+#[tokio::test]
+async fn selective_removal_rechecks_version_scope_and_authorization() -> Result<()> {
+    let (tmp, s, id) = fixture()?;
+    let lib = &s.books[&id];
+    let root = tmp.path().join("root/A");
+    let grant = account::redeem(
+        &s,
+        account::Pair {
+            device: "时录".into(),
+            invite: account::invite(&s, &id)?,
+        },
+    )?;
+    let app = router(s.clone());
+    let remove = |file: &str, version: &str| {
+        Request::delete("/v2/file")
+            .header("authorization", format!("Bearer {}", grant.token))
+            .header("x-chrono-path", STANDARD.encode(file))
+            .header("x-chrono-folder", STANDARD.encode("文档"))
+            .header("if-match", format!("\"{version}\""))
+            .body(Body::empty())
+    };
+    let absent = |file: &str| {
+        Request::post("/v2/absent")
+            .header("authorization", format!("Bearer {}", grant.token))
+            .header("x-chrono-path", STANDARD.encode(file))
+            .header("x-chrono-folder", STANDARD.encode("文档"))
+            .body(Body::empty())
+    };
+    let name = "文档/资料/乙.docx";
+    fs::create_dir_all(root.join("文档/资料"))?;
+    fs::write(root.join(name), "original")?;
+    fs::write(root.join("文档/资料/.hidden"), "keep")?;
+    fs::write(root.join("other"), "original")?;
+    symlink(root.join("other"), root.join("文档/link"))?;
+    let hash = digest("original");
+    let _ = lib.page(Cursor::default())?;
+    for invalid in ["other", "文档/link", "文档/资料"] {
+        assert_eq!(
+            app.clone().oneshot(remove(invalid, &hash)?).await?.status(),
+            StatusCode::CONFLICT
+        );
+    }
+    for existing in [name, "other", "文档/link", "文档/link/child"] {
+        assert_eq!(
+            app.clone().oneshot(absent(existing)?).await?.status(),
+            StatusCode::CONFLICT
+        );
+    }
+    assert_eq!(
+        app.clone()
+            .oneshot(remove(name, &digest("stale"))?)
+            .await?
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(fs::read(root.join(name))?, b"original");
+    assert_eq!(
+        app.clone().oneshot(remove(name, &hash)?).await?.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.clone().oneshot(absent(name)?).await?.status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(!root.join(name).exists());
+    assert!(
+        lib.page(Cursor::default())?
+            .entries
+            .iter()
+            .all(|e| e.path != name)
+    );
+    assert!(
+        fs::read_dir(lib.data.join("Versions"))?
+            .flatten()
+            .any(|e| fs::read(e.path().join(name)).ok().as_deref() == Some(b"original"))
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(remove("文档/资料", "folder")?)
+            .await?
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(fs::read(root.join("文档/资料/.hidden"))?, b"keep");
+    fs::remove_file(root.join("文档/资料/.hidden"))?;
+    assert_eq!(
+        app.clone()
+            .oneshot(remove("文档/资料", "folder")?)
+            .await?
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(!root.join("文档/资料").exists());
+    fs::write(root.join("文档/file"), "original")?;
+    s.db()?
+        .execute("DELETE FROM devices WHERE id=?", [grant.id])?;
+    assert_eq!(
+        app.oneshot(remove("文档/file", &hash)?).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(fs::read(root.join("文档/file"))?, b"original");
+    Ok(())
+}
+
+#[test]
+fn removal_aborts_on_concurrent_edit_or_revocation() -> Result<()> {
+    let (tmp, s, id) = fixture()?;
+    let lib = &s.books[&id];
+    let f = tmp.path().join("root/A/doc");
+    fs::write(&f, "old")?;
+    assert!(
+        storage::remove_item(lib, "doc", None, &digest("old"), || anyhow::bail!(
+            "revoked"
+        ))
+        .is_err()
+    );
+    assert_eq!(fs::read(&f)?, b"old");
+    assert!(
+        storage::remove_item(lib, "doc", None, &digest("old"), || {
+            fs::write(&f, "new")?;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read(&f)?, b"new");
+    Ok(())
+}

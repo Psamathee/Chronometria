@@ -140,6 +140,7 @@ impl Library {
         let more = entries.len() > 512;
         entries.truncate(512);
         Ok(Page {
+            can_remove: true,
             revision: snapshot.revision.clone(),
             folder: cursor.folder,
             entries,
@@ -159,6 +160,7 @@ pub struct Cursor {
 }
 #[derive(Serialize)]
 pub struct Page {
+    pub can_remove: bool,
     pub revision: String,
     pub folder: String,
     pub entries: Vec<Entry>,
