@@ -1,4 +1,4 @@
-# 时录 · Chronometria 1.0.3
+# 时录 · Chronometria 2.0.0
 
 Mac 上整理资料，NAS 上保存档案。时录提供本地浏览、文件标注、版本整理、两端比较和手动同步。新建工作区默认关闭自动改名。同步以所选方向的来源端为准。只有勾选目标端独有的条目并确认删除，才会移除对应的文件或空目录。
 
@@ -21,7 +21,9 @@ Mac 上整理资料，NAS 上保存档案。时录提供本地浏览、文件标
 ### 日常使用
 
 - 文件夹第一层作为项目。中栏可按分类、路径标签、手工标签、星标、关键词和两端差异筛选。右栏可预览、编辑标注或切换版本。标注只保存在本机。
-- 中栏的文件夹默认收在底部。点文件夹右侧的向上箭头展开，拖动上边缘的短横条调整高度。子文件夹也可单独展开。文件夹右侧的数字按材料计数，同一份材料的多个版本只计一次。
+- 「全部文件」「星标」「两端差异」平铺显示文件，并标明所属项目。点左侧项目名称即可浏览，只有项目内的子文件夹会收在中栏底部。点文件夹右侧的箭头展开，拖动上边缘的短横条调整高度。文件夹右侧的数字按材料计数，同一份材料的多个版本只计一次。
+- 项目名右侧的 ↑ 以本地为准更新 NAS，↓ 以 NAS 为准更新本地。两者都先比较，只列出该项目的差异，忽略中栏筛选。默认勾选可执行项，包括目标端多出的文件和目录。可以取消勾选，替换和删除前还需核对。如果来源端整个项目不存在，删除项默认不勾选。
+- 右键项目选择「删除项目…」，确认后将本地项目文件夹连同内容移入废纸篓，NAS 副本保留。项目只在 NAS 上时，可用右键菜单「核对 NAS 删除项…」逐项选择并确认。
 - Word、Excel、PDF、PPT、图片、视频、音频、压缩和其他类型可以多选。直接选择类型会平铺列出各层匹配项，叠加「文件夹」可按目录浏览。单选「文件夹」只看当前层的文件夹及其内容。「全部类型」清除类型选择。
 - ⌘R 刷新当前项目或全部本地文件。点击工作区的双箭头比较两端。可在齿轮菜单中选择「重新校验全部内容」，跳过指纹缓存。普通扫描还会检查设备号、文件编号、大小、修改时间和状态变更时间。两端在线比较确认某路径都已消失后，会清除该路径的共同基线。
 - 在同步计划中选择方向，逐行勾选，或用「全选」勾选可执行的差异项。输入路径后「全选筛选结果」只添加当前匹配项，之前的勾选仍然有效。若只想处理筛选结果，请先「清空」。切换方向会重置为该方向的「推荐项」，默认跳过删除、双方均修改、没有共同基线的同名文件及本地已移走的项目。
@@ -34,7 +36,7 @@ Mac 上整理资料，NAS 上保存档案。时录提供本地浏览、文件标
 
 以上操作只对已勾选并确认的差异生效。若要让目标端与来源端一致，先清除路径筛选，再全选并核对删除清单。
 
-- HTTPS 工作区的删除功能要求服务端 1.0.3 或更高版本。反向代理需要放行 `DELETE /v2/file` 和 `POST /v2/absent`，保留 `Authorization`、`If-Match` 和 `X-Chrono-*` 请求头。旧服务端仍可传输文件，含删除项的批次会在写入前停止。离线缓存不能用于删除。
+- HTTPS 工作区需要反向代理放行 `DELETE /v3/file` 和 `POST /v3/absent`，保留 `Authorization`、`If-Match`、`If-None-Match` 和 `X-Chrono-*` 请求头。删除前会核对来源端缺失和目标端内容。离线缓存不能用于删除。
 - 单独勾选深层文件时，时录会补齐缺少的父目录，已完成数量只计入勾选项。若所选 NAS 一级目录已被移走，时录会停止传输。请先检查挂载或重新选择工作区。
 - 文件移动、改名和移到废纸篓只影响本地。自动版本整理会实际更改文件名，启用后按日期及同日 V 序号整理。依赖固定路径的文件请保持关闭。
 - PDF 使用 PDFKit，其他文档可用 Quick Look。WPS、ET、DPS 的转换及部分预览需要单独安装 LibreOffice。请在清空废纸篓前核查转换结果。
@@ -58,7 +60,7 @@ docker compose -p chronometria-test -f compose.ugreen.yaml logs --tail=30
 curl -i http://127.0.0.1:18768/health
 ```
 
-检查响应正文为 `ok`、协议为 `2` 且版本与包内 VERSION 一致。需要测试配对时，用独立的 HTTPS 测试域名反代至宿主机的 18768 端口，或让桥接反代加入 `chronometria_test_net` 后访问 `http://chronometria-test:18767`。只使用试跑目录下的 Setup.txt。结束时执行 `docker compose -p chronometria-test -f compose.ugreen.yaml down`，保留测试数据。下面各节是正式部署示例，路径和端口需另行核对。
+检查响应正文为 `ok`、协议为 `3` 且版本与包内 VERSION 一致。需要测试配对时，用独立的 HTTPS 测试域名反代至宿主机的 18768 端口，或让桥接反代加入 `chronometria_test_net` 后访问 `http://chronometria-test:18767`。只使用试跑目录下的 Setup.txt。结束时执行 `docker compose -p chronometria-test -f compose.ugreen.yaml down`，保留测试数据。下面各节是正式部署示例，路径和端口需另行核对。
 
 ### 1. 准备目录
 
@@ -95,7 +97,7 @@ docker compose logs --tail=30
 curl -fsS http://127.0.0.1:18767/health
 ```
 
-健康检查应返回 `ok`，响应头包含 `X-Chrono-Protocol: 2` 和 `X-Chrono-Version`。可用 `curl -i http://127.0.0.1:18767/health` 检查。配对前，客户端会检查 HTTPS 地址下的 `/health`。若返回「未配对」或没有协议标记，请检查镜像及反向代理，客户端不会发送一次性配对码。容器以普通用户运行，根文件系统只读。若 NAS 修改了实际挂载点或权限，请先停服务检查配置。
+健康检查应返回 `ok`，响应头包含 `X-Chrono-Protocol: 3` 和 `X-Chrono-Version`。可用 `curl -i http://127.0.0.1:18767/health` 检查。配对前，客户端会检查 HTTPS 地址下的 `/health`。若返回「未配对」或没有协议标记，请检查镜像及反向代理，客户端不会发送一次性配对码。容器以普通用户运行，根文件系统只读。若 NAS 修改了实际挂载点或权限，请先停服务检查配置。
 
 ### 3. 配置 HTTPS
 
@@ -123,11 +125,16 @@ docker exec Chronometria /chronometria revoke DEVICE_ID
 ## 维护
 
 - 首次启动会在各库根目录创建 `Chronometria.txt`，只含库名和随机 ID。不要删除、复制到其他库或手工修改。若登记与文件不匹配，服务端会拒绝启动。不要重命名已绑定的库。
-- 后端使用 `/data/accounts.sqlite3` 和 `/data/libraries/<ID>/index.sqlite3`。文件变更通知会标记索引待刷新。比较时核对元数据，只重新计算变动文件的哈希。无事件时最多复用已检查的索引 30 秒。若监视不可用，每次比较都检查元数据。强制校验会重读文件内容。
+- 时录 2.0.0 和渡口 2.0.0 只使用 v3 协议。先暂停所有同步，再同时更新服务端和所用客户端。保留原来的 `/data`、`/libraries`、`LIBRARIES`、用户和权限。设备授权与各库索引分别保存在 `/data/accounts.sqlite3` 和 `/data/libraries/<ID>/index.sqlite3`。不要用部署示例覆盖已有挂载。
+- 服务端已取消后台轮询和定时目录遍历。空闲时，文件监听只在内存中合并变化路径。收到文件变化通知本身不会触发时录打开索引库、遍历资料目录或计算文件哈希。上传、覆盖和删除成功后也会记录对应路径。
+- 客户端主动比较或同步前核对时，服务端根据需要刷新索引。距离上次目录复核不足 15 分钟且监听可靠时，优先检查变动路径及其子树，没有变动就复用现有索引。满 15 分钟只表示下次请求需要核对文件属性，时间到达时不会自动读盘。连续翻页沿用同一份快照。
+- 重启后首次比较、待处理路径超过 4,096 条或发现监听异常时，会在客户端发起请求后核对目录属性，复用未变化文件的 SHA-256。监听不可用时每次比较都复核。若文件系统静默漏报，外部变动可能到下次复核才显示，点「全量校验」可立即重读所选范围的全部文件。
+- 启动容器、登记文件监听、用户请求和传输操作仍可能访问硬盘。其他容器或 NAS 自身的任务也可能影响休眠。
+- 渡口通过 `POST /v3/index` 显示实时进度。每页均返回 `application/x-ndjson`，扫描时约每 200 毫秒推送最新计数。每页只有最后一行包含清单，翻页时必须匹配快照编号。扫描失败、流中断或清单不完整时停止本次核对。代理需保留 Content-Type 并关闭响应缓冲，Nginx 示例已包含 `proxy_buffering off`。
 - 服务器被替换或删除的文件保存在 `/data/libraries/<ID>/Versions/`。客户端设置和本地旧版本保存在 `~/Library/Application Support/Chronometria/`，其中 `Pairs/<标识>/Local/Versions/` 保存本地旧文件，`NAS/Versions/` 保存 Finder 挂载模式下的目标旧文件。旧版本不会自动清理。
 - 备份时先停止服务，再将整个 `data` 和对应的各个项目库一起做快照或复制，保留库身份文件及 SQLite 相关文件。恢复前先在独立位置核对。历史版本不能替代独立备份。
-- 升级镜像前先做备份。若已使用 v2 服务端，升级时保留原有数据目录、项目库和挂载路径。GHCR 固定版本需修改镜像标签，使用 `latest` 可保留原配置。新镜像发布后执行 `docker compose pull` 和 `docker compose up -d`。本地构建时重新运行构建命令后重建容器。
-- 本版只使用 v2 协议，不导入旧服务账号或身份文件。启动前检查所有已选库，若发现旧版 `account.json`、孤立的 `Setup.txt` 或身份不匹配，将在生成初始化码和登记新库之前停止。请为首次部署准备空白的服务端状态目录，保留项目资料。若已有同名身份文件，请先在独立位置核实、备份，避免覆盖。
+- 升级镜像前先做备份。保留原有数据目录、项目库和挂载路径。GHCR 固定版本需修改镜像标签，使用 `latest` 可保留原配置。新镜像发布后执行 `docker compose pull` 和 `docker compose up -d`。本地构建时重新运行构建命令后重建容器。
+- 首次部署请使用空白的服务端状态目录。启动时会核对已选库，若检测到其他账号文件、孤立的 `Setup.txt` 或库身份不匹配，会在生成初始化码和登记新库前停止。请先核对挂载并备份资料。
 
 ## 开发与测试
 
@@ -155,7 +162,7 @@ GitHub Actions 在测试通过后，仅从 main 分支构建并发布双架构�
 
 ## English
 
-Chronometria combines a native SwiftUI macOS client with a Rust NAS service. Local browsing and Finder-mounted folders work without the service. For remote sync, deploy the matching 1.0.3 components together. The client checks for an HTTP 200 response containing `ok` and `X-Chrono-Protocol: 2` at `/health` before sending an invitation. Use fresh state and separate library directories when testing alongside an older installation.
+Chronometria 2.0.0 combines a native SwiftUI macOS client with a Rust NAS service. Both desktop clients and the service use protocol v3. Update them together. The client checks for HTTP 200, `ok` and `X-Chrono-Protocol: 3` at `/health` before sending an invitation. Every `POST /v3/index` page is an NDJSON stream. Porthmos shows live progress during the scan. Only a complete final page with a matching revision can be used for sync.
 
 1. Prepare a dedicated state directory and a parent folder containing the libraries. Edit the bind mounts, UID/GID, and the comma-separated `LIBRARIES` list in [compose.yaml](compose.yaml).
 2. Build from source with `docker compose -f compose.yaml -f compose.build.yaml up -d --build`. For an already published GHCR image, use `docker compose up -d` instead. Check `/health`.
@@ -164,8 +171,10 @@ Chronometria combines a native SwiftUI macOS client with a Rust NAS service. Loc
 5. Choose the source and review the checked paths. Local → NAS changes the NAS. NAS → Local changes the Mac. Select All adds visible differences, including deletions. Clear the selection first to exclude hidden matches. Switching direction resets the selection to recommendations, which exclude deletions.
 6. Confirm the target and the list of files to replace or remove. Files are verified with SHA-256 and backed up under `Versions` before replacement or deletion. Only checked, empty directories are removed. The single-file limit is 32 GiB. Back up the complete state and libraries together while the service is stopped.
 
-The middle pane supports multiple file types. Select Folder alongside a type to browse matches in nested drawers. Click the arrow to expand a drawer and drag its top handle to resize it.
+All Files, Favorites and Differences show a flat list with project names. Click a project to see its subfolders in nested drawers. Select Folder alongside a file type to keep the drawers while filtering. Click a drawer arrow to expand it and drag its top handle to resize it.
 
-For remote deletion, upgrade to server 1.0.3 or later and forward `DELETE /v2/file` and `POST /v2/absent` with the conditional headers. A batch containing deletions stops before writing to an older server. When upgrading an existing v2 installation, preserve the state and library mounts.
+Use ↑ beside a project to update the NAS from the Mac, or ↓ to update the Mac from the NAS. The plan covers that project regardless of the current file filters. It preselects all eligible changes, including deletions, unless the entire source project is missing. Review replacements and deletions before confirming. Right-click a project to move its local folder to the Trash and keep its NAS copy. For a NAS-only project, the context menu opens a checklist with deletions initially unchecked.
 
-The Rust service uses per-library SQLite indexes, filesystem change notifications and paginated results. Selecting a top-level folder restricts the scan and transfer to its descendants. The device still has access to the whole library. If the selected folder disappears, uploads stop. Keep all `X-Chrono-*` headers intact at the reverse proxy. Run `swift test` and `./scripts/release.sh` for the Mac app. Run `cargo test --locked` in `Server` for the service.
+Forward `DELETE /v3/file` and `POST /v3/absent` with their conditional headers. Preserve the state and library mounts when updating the service.
+
+The Rust service keeps per-library SQLite indexes. It coalesces change notifications in memory without polling the index or scheduling background scans. The next comparison or preflight checks affected paths. Once the last metadata audit is 15 minutes old, the next request checks the entire selected scope. Expiry alone does not trigger disk access. Restarting the service or losing file notifications also requires an on-demand audit. Startup, watcher registration and client requests may still access the disks. Unchanged content hashes are reused. External edits on filesystems that silently miss events can take until the next audit to appear. Use a full verification to force a reread. Proxies should forward Accept and Content-Type and disable response buffering for live progress. Selecting a top-level folder restricts the scan and transfer to its descendants. The device still has access to the whole library. If the selected folder disappears, uploads stop. Keep all `X-Chrono-*` headers intact at the reverse proxy. Run `swift test` and `./scripts/release.sh` for the Mac app. Run `cargo test --locked` in `Server` for the service.

@@ -55,7 +55,7 @@ def start(root, data):
                 raise RuntimeError("server startup failed")
             try:
                 headers, body = call(port, "GET", "/health")
-                assert headers["X-Chrono-Protocol"] == "2"
+                assert headers["X-Chrono-Protocol"] == "3"
                 assert headers["X-Chrono-Version"]
                 if body == b"ok":
                     return process, port
@@ -97,16 +97,26 @@ def exercise(root, data):
         code = re.search(r'<code>(cp2_[\w-]+)</code>', issued)[1]
         assert code not in (root / "A" / "Chronometria.txt").read_text()
         pair = {"device": "测试 Mac", "invite": code}
-        grant = json.loads(call(port, "POST", "/v2/pair", pair)[1])
+        grant = json.loads(call(port, "POST", "/v3/pair", pair)[1])
         assert grant["library"] == "A"
-        call(port, "POST", "/v2/pair", pair, status=401)
+        call(port, "POST", "/v3/pair", pair, status=401)
         auth = {"Authorization": "Bearer " + grant["token"]}
-        call(port, "GET", "/v2/folders", status=401)
-        assert json.loads(call(port, "GET", "/v2/folders", headers=auth)[1]) == ["文档"]
+        call(port, "GET", "/v3/folders", status=401)
+        assert json.loads(call(port, "GET", "/v3/folders", headers=auth)[1]) == ["文档"]
+
+        def scan(params):
+            headers, payload = call(port, "POST", "/v3/index", params, auth)
+            assert headers["Content-Type"] == "application/x-ndjson"
+            frames = [json.loads(line) for line in payload.splitlines()]
+            assert len(frames) >= 2 and all("progress" in f and "page" not in f for f in frames[:-1])
+            final = frames[-1]
+            if "page" in final:
+                assert final["progress"]["phase"] == "ready"
+            return final
+
         scope = {"folder": "文档", "full": True}
-        empty = json.loads(call(port, "POST", "/v2/index", scope, auth)[1])
+        empty = scan(scope)["page"]
         assert empty["folder"] == "文档" and empty["entries"] == []
-        assert empty["can_remove"] is True
         name = "文档/报告 + A&B#1.txt"
         file = root / "A" / name
         path_headers = {**auth, "X-Chrono-Path": base64.b64encode(name.encode()).decode()}
@@ -116,7 +126,7 @@ def exercise(root, data):
             meta = {"X-Chrono-Folder": base64.b64encode(scope["folder"].encode()).decode(),
                     "X-Chrono-SHA256": sha(content), "X-Chrono-Size": str(len(content)),
                     "X-Chrono-Mtime": "1798000000123456789"}
-            call(port, "PUT", "/v2/file", content, {**path_headers, **precondition, **meta}, expected)
+            call(port, "PUT", "/v3/file", content, {**path_headers, **precondition, **meta}, expected)
 
         first = b"abc" * 800_000
         upload(first)
@@ -126,39 +136,42 @@ def exercise(root, data):
         upload(b"changed", sha(first))
         versions = list(data.glob("libraries/*/Versions/*/" + name))
         assert any(p.read_bytes() == first for p in versions)
-        index = json.loads(call(port, "POST", "/v2/index", {"full": True}, auth)[1])
+        index = scan({"folder": "", "full": True})["page"]
         assert [x["path"] for x in index["entries"]] == ["文档", name]
         assert index["entries"][1]["file"]["hash"] == sha(b"changed")
+        frame = scan({"folder": "文档", "full": False})
+        assert frame["page"]["entries"] == index["entries"][1:]
+        assert frame["progress"]["bytes"] == 0
         sibling = root / "A" / "文档0"
         sibling.mkdir()
         (sibling / "other.txt").write_bytes(b"outside")
-        partial = json.loads(call(port, "POST", "/v2/index", scope, auth)[1])
+        partial = scan(scope)["page"]
         assert partial["folder"] == scope["folder"] and partial["entries"] == index["entries"][1:]
-        call(port, "POST", "/v2/index", {"folder": "missing"}, auth, 409)
+        assert scan({"folder": "missing", "full": False}) == {"error": "index_changed"}
         download = {**path_headers, "If-Match": f'"{sha(b"changed")}"'}
-        assert call(port, "GET", "/v2/file", headers=download)[1] == b"changed"
+        assert call(port, "GET", "/v3/file", headers=download)[1] == b"changed"
         assert not (root / "冬夏" / name).exists()
         scoped = {**download, "X-Chrono-Folder": base64.b64encode("文档".encode()).decode()}
-        call(port, "POST", "/v2/absent", headers=path_headers, status=409)
-        call(port, "DELETE", "/v2/file", headers=path_headers, status=428)
-        call(port, "DELETE", "/v2/file", headers={**scoped, "If-Match": f'"{sha(first)}"'}, status=409)
+        call(port, "POST", "/v3/absent", headers=path_headers, status=409)
+        call(port, "DELETE", "/v3/file", headers=path_headers, status=428)
+        call(port, "DELETE", "/v3/file", headers={**scoped, "If-Match": f'"{sha(first)}"'}, status=409)
         assert file.read_bytes() == b"changed"
-        call(port, "DELETE", "/v2/file", headers=scoped, status=204)
+        call(port, "DELETE", "/v3/file", headers=scoped, status=204)
         assert not file.exists()
-        call(port, "POST", "/v2/absent", headers=path_headers, status=204)
+        call(port, "POST", "/v3/absent", headers=path_headers, status=204)
         assert any(p.read_bytes() == b"changed" for p in data.glob("libraries/*/Versions/*/" + name))
-        assert json.loads(call(port, "POST", "/v2/index", scope, auth)[1])["entries"] == []
+        assert scan(scope)["page"]["entries"] == []
         upload(b"changed")
     finally:
         stop(proc)
 
     proc, port = start(root, data)
     try:
-        assert call(port, "GET", "/v2/file", headers=download)[1] == b"changed"
+        assert call(port, "GET", "/v3/file", headers=download)[1] == b"changed"
         assert not (data / "Setup.txt").exists()
         call(port, "POST", "/", dict(action="revoke", id=grant["id"], csrf=csrf), cookies, 303)
-        call(port, "GET", "/v2/folders", headers=auth, status=401)
-        call(port, "DELETE", "/v2/file", headers=scoped, status=401)
+        call(port, "GET", "/v3/folders", headers=auth, status=401)
+        call(port, "DELETE", "/v3/file", headers=scoped, status=401)
         assert file.read_bytes() == b"changed"
     finally:
         stop(proc)

@@ -67,7 +67,7 @@ pub fn preflight(state: &Path, root: &Path, names: &[&str]) -> Result<()> {
     let path = state.join("accounts.sqlite3");
     ensure!(
         !state.join("account.json").try_exists()?,
-        "检测到旧版 account.json。请为 v2 服务使用独立的 /data 和项目库。"
+        "/data 包含其他账号文件 account.json，请核对挂载。"
     );
     let db = if path.try_exists()? {
         ensure!(

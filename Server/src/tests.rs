@@ -212,6 +212,16 @@ fn pagination_and_pruning() -> Result<()> {
     Ok(())
 }
 
+async fn index_page(response: Response) -> Result<Value> {
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "application/x-ndjson");
+    let body = to_bytes(response.into_body(), 1 << 20).await?;
+    let mut last: Value =
+        serde_json::from_str(std::str::from_utf8(&body)?.lines().next_back().unwrap())?;
+    assert_eq!(last["progress"]["phase"], "ready");
+    assert!(last["page"].is_object());
+    Ok(last["page"].take())
+}
 async fn json_body(response: Response) -> Result<Value> {
     assert_eq!(response.status(), StatusCode::OK);
     Ok(serde_json::from_slice(
@@ -224,7 +234,7 @@ async fn swift_wire() -> Result<()> {
     let code = account::invite(&s, &id)?;
     let app = router(s);
     let req = |method: &str, url: &str| Request::builder().method(method).uri(url);
-    let pair = req("POST", "/v2/pair")
+    let pair = req("POST", "/v3/pair")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({"device":"Mac","invite":code}).to_string(),
@@ -235,7 +245,7 @@ async fn swift_wire() -> Result<()> {
     let path = "档案/材料 + 修订&说明#1.txt";
     let hash = digest("abc");
     let file = |method: &str| {
-        req(method, "/v2/file")
+        req(method, "/v3/file")
             .header("authorization", &auth)
             .header("x-chrono-path", STANDARD.encode(path))
     };
@@ -254,11 +264,11 @@ async fn swift_wire() -> Result<()> {
         "abc"
     );
     assert!(!t.path().join("root/冬夏").join(path).exists());
-    let index = req("POST", "/v2/index")
+    let index = req("POST", "/v3/index")
         .header("authorization", &auth)
         .header("content-type", "application/json")
-        .body(Body::from(r#"{"full":true}"#))?;
-    let page = json_body(app.clone().oneshot(index).await?).await?;
+        .body(Body::from(r#"{"folder":"","full":true}"#))?;
+    let page = index_page(app.clone().oneshot(index).await?).await?;
     assert_eq!(page["entries"][1]["path"], path);
     assert_eq!(page["entries"][1]["file"]["hash"], hash);
     let get = file("GET")
@@ -268,7 +278,7 @@ async fn swift_wire() -> Result<()> {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(to_bytes(response.into_body(), 32).await?.as_ref(), b"abc");
     assert_eq!(
-        app.oneshot(req("GET", "/v2/folders").body(Body::empty())?)
+        app.oneshot(req("GET", "/v3/folders").body(Body::empty())?)
             .await?
             .status(),
         StatusCode::UNAUTHORIZED
@@ -426,7 +436,7 @@ async fn streamed_http_interruption_and_recovery() -> Result<()> {
         STANDARD.encode(path)
     );
     let put = format!(
-        "PUT /v2/file HTTP/1.1\r\n{common}If-None-Match: *\r\nX-Chrono-SHA256: {hash}\r\nX-Chrono-Size: {0}\r\nX-Chrono-Mtime: 1798000000123456789\r\nContent-Length: {0}\r\n\r\n",
+        "PUT /v3/file HTTP/1.1\r\n{common}If-None-Match: *\r\nX-Chrono-SHA256: {hash}\r\nX-Chrono-Size: {0}\r\nX-Chrono-Mtime: 1798000000123456789\r\nContent-Length: {0}\r\n\r\n",
         payload.len()
     );
     http_stream(&s, &put, &payload[..70000], true).await?;
@@ -437,7 +447,7 @@ async fn streamed_http_interruption_and_recovery() -> Result<()> {
     let response = http_stream(&s, &put, &payload, false).await?;
     assert!(response.starts_with(b"HTTP/1.1 204 "));
     assert_eq!(fs::read(&target)?, payload);
-    let get = format!("GET /v2/file HTTP/1.1\r\n{common}If-Match: \"{hash}\"\r\n\r\n");
+    let get = format!("GET /v3/file HTTP/1.1\r\n{common}If-Match: \"{hash}\"\r\n\r\n");
     let data = http_stream(&s, &get, &[], false).await?;
     assert!(data.starts_with(b"HTTP/1.1 200 "));
     assert!(data.ends_with(&payload));
@@ -493,7 +503,7 @@ async fn health_reports_protocol_without_credentials() -> Result<()> {
         .oneshot(Request::get("/health").body(Body::empty())?)
         .await?;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["x-chrono-protocol"], "2");
+    assert_eq!(response.headers()["x-chrono-protocol"], "3");
     assert_eq!(
         response.headers()["x-chrono-version"],
         env!("CARGO_PKG_VERSION")
@@ -620,7 +630,7 @@ async fn scoped_upload_never_recreates_or_crosses_its_root() -> Result<()> {
     let app = router(s);
     let auth = format!("Bearer {}", grant.token);
     let put = |name: &str| {
-        Request::put("/v2/file")
+        Request::put("/v3/file")
             .header("authorization", &auth)
             .header("x-chrono-path", STANDARD.encode(name))
             .header("x-chrono-folder", STANDARD.encode(folder))
@@ -647,11 +657,11 @@ async fn scoped_upload_never_recreates_or_crosses_its_root() -> Result<()> {
         StatusCode::NO_CONTENT
     );
     assert_eq!(fs::read(root.join(name))?, b"ok");
-    let req = Request::post("/v2/index")
+    let req = Request::post("/v3/index")
         .header("authorization", &auth)
         .header("content-type", "application/json")
         .body(Body::from(json!({"folder":folder,"full":true}).to_string()))?;
-    let page = json_body(app.oneshot(req).await?).await?;
+    let page = index_page(app.oneshot(req).await?).await?;
     assert_eq!(page["folder"], folder);
     assert_eq!(page["entries"][1]["path"], name);
     Ok(())
@@ -671,7 +681,7 @@ async fn selective_removal_rechecks_version_scope_and_authorization() -> Result<
     )?;
     let app = router(s.clone());
     let remove = |file: &str, version: &str| {
-        Request::delete("/v2/file")
+        Request::delete("/v3/file")
             .header("authorization", format!("Bearer {}", grant.token))
             .header("x-chrono-path", STANDARD.encode(file))
             .header("x-chrono-folder", STANDARD.encode("文档"))
@@ -679,7 +689,7 @@ async fn selective_removal_rechecks_version_scope_and_authorization() -> Result<
             .body(Body::empty())
     };
     let absent = |file: &str| {
-        Request::post("/v2/absent")
+        Request::post("/v3/absent")
             .header("authorization", format!("Bearer {}", grant.token))
             .header("x-chrono-path", STANDARD.encode(file))
             .header("x-chrono-folder", STANDARD.encode("文档"))
@@ -782,5 +792,53 @@ fn removal_aborts_on_concurrent_edit_or_revocation() -> Result<()> {
         .is_err()
     );
     assert_eq!(fs::read(&f)?, b"new");
+    Ok(())
+}
+
+#[tokio::test]
+async fn streaming_index_is_scoped_and_authenticated() -> Result<()> {
+    let (t, server, id) = fixture()?;
+    let grant = account::redeem(
+        &server,
+        account::Pair {
+            device: "progress".into(),
+            invite: account::invite(&server, &id)?,
+        },
+    )?;
+    let app = router(server.clone());
+    let r = t.path().join("root/A");
+    fs::create_dir(r.join("音乐"))?;
+    fs::write(r.join("音乐/曲目"), "hello")?;
+    fs::write(r.join("other"), "private")?;
+    let req = |token: &str, folder: &str| {
+        Request::post("/v3/index")
+            .header("accept", "application/x-ndjson")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"folder":folder,"full":true}).to_string()))
+    };
+    assert_eq!(
+        app.clone().oneshot(req("invalid", "音乐")?).await?.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let res = app.clone().oneshot(req(&grant.token, "音乐")?).await?;
+    assert_eq!(res.headers()["content-type"], "application/x-ndjson");
+    assert_eq!(res.headers()["x-accel-buffering"], "no");
+    let bytes = to_bytes(res.into_body(), 1 << 20).await?;
+    let lines: Vec<Value> = std::str::from_utf8(&bytes)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<std::result::Result<_, _>>()?;
+    assert!(lines.len() >= 2);
+    assert!(lines[0].get("progress").is_some() && lines[0].get("page").is_none());
+    let last = lines.last().unwrap();
+    assert_eq!(last["progress"]["mode"], "full");
+    assert_eq!(last["progress"]["bytes"], 5);
+    assert_eq!(last["page"]["entries"][0]["path"], "音乐/曲目");
+    assert!(!std::str::from_utf8(&bytes)?.contains("other"));
+    let failed = app.oneshot(req(&grant.token, "absent")?).await?;
+    let bytes = to_bytes(failed.into_body(), 1 << 20).await?;
+    let end: Value = serde_json::from_str(std::str::from_utf8(&bytes)?.lines().last().unwrap())?;
+    assert!(end.get("page").is_none() && end.get("error").is_some());
     Ok(())
 }

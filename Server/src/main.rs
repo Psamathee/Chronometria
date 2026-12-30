@@ -155,19 +155,19 @@ fn router(server: Shared) -> Router {
             get(|| async {
                 (
                     [
-                        ("x-chrono-protocol", "2"),
+                        ("x-chrono-protocol", "3"),
                         ("x-chrono-version", env!("CARGO_PKG_VERSION")),
                     ],
                     "ok",
                 )
             }),
         )
-        .route("/v2/pair", post(api::pair))
-        .route("/v2/folders", get(api::folders))
-        .route("/v2/index", post(api::index))
-        .route("/v2/absent", post(api::absent))
+        .route("/v3/pair", post(api::pair))
+        .route("/v3/folders", get(api::folders))
+        .route("/v3/index", post(api::index))
+        .route("/v3/absent", post(api::absent))
         .route(
-            "/v2/file",
+            "/v3/file",
             get(api::download).put(api::upload).delete(api::remove),
         )
         .layer(DefaultBodyLimit::max(16384))

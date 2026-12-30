@@ -52,7 +52,15 @@ pub fn stamp(m: &fs::Metadata) -> String {
         m.ctime_nsec()
     )
 }
-pub fn sha(file: &mut File, mut output: Option<&mut File>) -> Result<String> {
+pub fn sha(file: &mut File, output: Option<&mut File>) -> Result<String> {
+    sha_with_progress(file, output, |_| Ok(()))
+}
+
+pub fn sha_with_progress(
+    file: &mut File,
+    mut output: Option<&mut File>,
+    mut advance: impl FnMut(u64) -> Result<()>,
+) -> Result<String> {
     let mut buffer = [0u8; 65536];
     let mut hash = Sha256::new();
     loop {
@@ -61,6 +69,7 @@ pub fn sha(file: &mut File, mut output: Option<&mut File>) -> Result<String> {
             break;
         }
         hash.update(&buffer[..count]);
+        advance(count as u64)?;
         if let Some(target) = output.as_mut() {
             target.write_all(&buffer[..count])?;
         }
@@ -82,7 +91,17 @@ pub fn child(parent: &File, name: &str, dir: bool) -> Result<File> {
     Ok(file)
 }
 
-pub fn entries(parent: &File, mut visit: impl FnMut(&str, &str, bool) -> Result<()>) -> Result<()> {
+pub fn entries(parent: &File, visit: impl FnMut(&str, &str, bool) -> Result<()>) -> Result<()> {
+    selected_entries(parent, |_| true, visit)
+}
+
+// A delta still checks sibling names for case/Unicode conflicts. Only the
+// affected names require stat/open calls, and we never follow a link.
+pub fn selected_entries(
+    parent: &File,
+    mut select: impl FnMut(&str) -> bool,
+    mut visit: impl FnMut(&str, &str, bool) -> Result<()>,
+) -> Result<()> {
     let mut seen = HashSet::new();
     for entry in Dir::read_from(parent)? {
         let entry = entry?;
@@ -94,6 +113,9 @@ pub fn entries(parent: &File, mut visit: impl FnMut(&str, &str, bool) -> Result<
         }
         let name = raw.nfc().collect::<String>();
         ensure!(seen.insert(name.to_lowercase()), "case or Unicode conflict");
+        if !select(&name) {
+            continue;
+        }
         let st = at::statat(parent, raw, AtFlags::SYMLINK_NOFOLLOW)?;
         let kind = FileType::from_raw_mode(st.st_mode);
         if kind == FileType::Directory {
@@ -297,7 +319,7 @@ pub fn remove_item(
         Err(e) => return Err(e.into()),
         Ok(()) => {}
     }
-    book.invalidate();
+    book.note_path(path);
     current.sync_all()?;
     Ok(true)
 }
@@ -431,7 +453,7 @@ impl Stage {
             verify_staging()?;
             at::renameat_with(&dir, tmp, &dir, target, at::RenameFlags::NOREPLACE)?;
         }
-        book.invalidate();
+        book.note_path(&p.path);
         dir.sync_all()?;
         Ok(())
     }

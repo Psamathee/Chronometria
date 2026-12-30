@@ -102,19 +102,68 @@ pub async fn folders(State(s): State<Shared>, h: HeaderMap) -> Http<Json<Vec<Str
     .await
     .map(Json)
 }
+// One request owns its scan. Dropping the response cancels the work.
+struct StreamScan {
+    meter: Arc<index::Meter>,
+    task: tokio::task::JoinHandle<Result<index::Page>>,
+    started: bool,
+}
+impl Drop for StreamScan {
+    fn drop(&mut self) {
+        self.meter.cancel();
+    }
+}
+
 pub async fn index(
     State(s): State<Shared>,
     h: HeaderMap,
     Json(cursor): Json<index::Cursor>,
-) -> Http<Json<index::Page>> {
+) -> Http<Response> {
     let lib = resolve(&s, &h).await?;
     let guard = permit(&s.scans)?;
-    worker(Status::CONFLICT, move || {
+    let meter = Arc::new(index::Meter::default());
+    let work = meter.clone();
+    let task = tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        lib.page(cursor)
-    })
-    .await
-    .map(Json)
+        lib.page_metered(cursor, &work)
+    });
+    let job = StreamScan {
+        meter,
+        task,
+        started: false,
+    };
+    let body = stream::unfold(Some(job), |job| async move {
+        use serde_json::json;
+        let mut job = job?;
+        let result = if job.started {
+            tokio::select! {
+                r=&mut job.task=>Some(r),
+                _=tokio::time::sleep(Duration::from_millis(200))=>None,
+            }
+        } else {
+            job.started = true;
+            None
+        };
+        let message = match &result {
+            None => json!({"progress":job.meter.get()}),
+            Some(Ok(Ok(page))) => json!({"progress":job.meter.get(),"page":page}),
+            Some(_) => json!({"error":"index_changed"}),
+        };
+        let mut frame = message.to_string();
+        frame.push('\n');
+        Some((
+            Ok::<_, std::convert::Infallible>(frame),
+            result.is_none().then_some(job),
+        ))
+    });
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson"),
+            (header::HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        Body::from_stream(body),
+    )
+        .into_response())
 }
 pub async fn download(State(s): State<Shared>, h: HeaderMap) -> Http<Response> {
     let lib = resolve(&s, &h).await?;

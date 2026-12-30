@@ -1,6 +1,6 @@
 services:
   chronometria:
-    image: ghcr.io/psamathee/chronometria:1.0.3
+    image: ghcr.io/psamathee/chronometria:2.0.0
     container_name: Chronometria
     restart: unless-stopped
     stop_grace_period: 60s
