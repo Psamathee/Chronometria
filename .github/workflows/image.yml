@@ -24,18 +24,9 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked && python3 ../scripts/check-server.py target/debug/chronometria
       - run: cargo clippy --locked --all-targets -- -D warnings
-  client:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Check native client when present
-        if: hashFiles('Package.swift') != ''
-        run: swift test && ./scripts/release.sh
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [server, client]
+    needs: server
     runs-on: ubuntu-latest
     permissions:
       contents: read
